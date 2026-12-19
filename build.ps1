@@ -45,7 +45,7 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 Write-Host "2. Compiling Java sources..."
 $JavaFiles = Get-ChildItem -Path (Join-Path $Root "src") -Recurse -Filter "*.java" | ForEach-Object { $_.FullName }
-& javac --release 11 -classpath $PlatformJar -d $ObjDir @JavaFiles
+& javac -encoding UTF-8 --release 11 -classpath $PlatformJar -d $ObjDir @JavaFiles
 if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 
 Write-Host "3. Converting classes to DEX with d8..."

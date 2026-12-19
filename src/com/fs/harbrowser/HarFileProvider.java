@@ -10,7 +10,6 @@ import android.provider.OpenableColumns;
 
 import java.io.File;
 import java.io.FileNotFoundException;
-import java.util.List;
 
 public class HarFileProvider extends ContentProvider {
     @Override
@@ -39,46 +38,50 @@ public class HarFileProvider extends ContentProvider {
             String s = uri.toString().toLowerCase();
             if (s.endsWith(".apk")) return "application/vnd.android.package-archive";
             if (s.endsWith(".zip")) return "application/zip";
+            if (s.endsWith(".csv")) return "text/csv";
         }
         return "application/json";
     }
 
-    @Override
-    public Uri insert(Uri uri, ContentValues values) {
-        return null;
-    }
-
-    @Override
-    public int delete(Uri uri, String selection, String[] selectionArgs) {
-        return 0;
-    }
-
-    @Override
-    public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
-        return 0;
-    }
+    @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+    @Override public int delete(Uri uri, String selection, String[] selectionArgs) { return 0; }
+    @Override public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) { return 0; }
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         File file = resolveFile(uri);
         if (file == null || !file.exists()) {
-            throw new FileNotFoundException("HAR file not found: " + uri);
+            throw new FileNotFoundException("File not found: " + uri);
         }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     private File resolveFile(Uri uri) {
         if (getContext() == null || uri == null) return null;
-        List<String> segs = uri.getPathSegments();
-        if (segs == null || segs.isEmpty()) return null;
-        String folder = "hars";
-        if (segs.size() >= 2) {
-            String f = segs.get(0);
-            if ("updates".equals(f)) folder = "updates";
-            else if ("resources".equals(f)) folder = "resources";
+        File ext = getContext().getExternalFilesDir(null);
+        if (ext == null) return null;
+        String rel = uri.getPath();
+        if (rel == null) return null;
+        if (rel.startsWith("/")) rel = rel.substring(1);
+        if (rel.contains("..")) return null;
+
+        File direct = new File(ext, rel);
+        if (direct.exists()) return direct;
+
+        // Legacy fallbacks
+        String name = new File(rel).getName();
+        File[] candidates = {
+                new File(ext, "TraceWeb/recordings/har/" + name),
+                new File(ext, "TraceWeb/recordings/exports/" + name),
+                new File(ext, "TraceWeb/downloads/" + name),
+                new File(ext, "TraceWeb/reports/" + name),
+                new File(ext, "hars/" + name),
+                new File(ext, "resources/" + name),
+                new File(ext, "updates/" + name)
+        };
+        for (File c : candidates) {
+            if (c.exists()) return c;
         }
-        String name = new File(segs.get(segs.size() - 1)).getName();
-        File dir = new File(getContext().getExternalFilesDir(null), folder);
-        return new File(dir, name);
+        return direct;
     }
 }
