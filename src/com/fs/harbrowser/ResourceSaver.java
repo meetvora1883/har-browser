@@ -134,7 +134,7 @@ public class ResourceSaver {
         Set<String> usedZipPaths = new HashSet<>();
         CookieManager cm = CookieManager.getInstance();
         StringBuilder manifest = new StringBuilder();
-        manifest.append("HAR Browser Resource Saver v1.2.0\n");
+        manifest.append("TraceWeb Resource Saver v1.3.0\n");
         manifest.append("Page: ").append(pageUrl != null ? pageUrl : "").append("\n");
         manifest.append("Saved At: ").append(new Date().toString()).append("\n\n");
 

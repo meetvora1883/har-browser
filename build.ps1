@@ -26,12 +26,12 @@ $KeystoreDir = Join-Path $Root "keystore"
 $Keystore = Join-Path $KeystoreDir "har-browser-release.jks"
 $UnalignedApk = Join-Path $BuildDir "app-unaligned.apk"
 $AlignedApk = Join-Path $BuildDir "app-aligned.apk"
-$VersionedApk = Join-Path $Root "har-browser-v$Version.apk"
+$VersionedApk = Join-Path $Root "traceweb-v$Version.apk"
 
 if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $ObjDir, $DexDir, $KeystoreDir | Out-Null
 
-Write-Host "Building HAR Browser v$Version..."
+Write-Host "Building TraceWeb v$Version..."
 Write-Host "1. Compiling & linking manifest + icons with aapt2..."
 $ResDir = Join-Path $Root "res"
 if (Test-Path $ResDir) {

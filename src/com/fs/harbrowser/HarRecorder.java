@@ -231,7 +231,7 @@ public class HarRecorder {
         long done = 0;
 
         try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(outFile), 65536)) {
-            String header = "{\"log\":{\"version\":\"1.2\",\"creator\":{\"name\":\"HAR Browser APK\",\"version\":\"1.1.0\"},\"pages\":[],\"entries\":[\n";
+            String header = "{\"log\":{\"version\":\"1.2\",\"creator\":{\"name\":\"TraceWeb\",\"version\":\"1.3.0\"},\"pages\":[],\"entries\":[\n";
             out.write(header.getBytes(StandardCharsets.UTF_8));
 
             if (streamFile.exists() && !metas.isEmpty()) {

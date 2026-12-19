@@ -20,9 +20,11 @@ import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -79,7 +81,11 @@ public class MainActivity extends Activity {
     private TextView updBadge;
     private HarRecorder recorder;
     private ResourceSaver resourceSaver;
+    private BrowserDataStore dataStore;
     private SharedPreferences prefs;
+    private TextView pullBanner;
+    private float touchStartY = 0f;
+    private boolean pulling = false;
 
     private static final String PREFS_NAME = "har_browser_ui";
     private static final String GITHUB_LATEST_API = "https://api.github.com/repos/meetvora1883/har-browser/releases/latest";
@@ -140,6 +146,7 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         recorder = new HarRecorder(this);
         resourceSaver = new ResourceSaver(this);
+        dataStore = new BrowserDataStore(this);
 
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
@@ -215,6 +222,15 @@ public class MainActivity extends Activity {
         progressBar.setMax(100);
         progressBar.setVisibility(View.GONE);
 
+        pullBanner = new TextView(this);
+        pullBanner.setText("Pull down to refresh");
+        pullBanner.setTextColor(Color.WHITE);
+        pullBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        pullBanner.setGravity(Gravity.CENTER);
+        pullBanner.setBackgroundColor(Color.parseColor("#1E293B"));
+        pullBanner.setPadding(dp(8), dp(6), dp(8), dp(6));
+        pullBanner.setVisibility(View.GONE);
+
         webView = new WebView(this);
         setupWebView();
 
@@ -222,8 +238,11 @@ public class MainActivity extends Activity {
         updateRecBadge();
         setContentView(rootLayout);
 
-        String home = prefs.getString("home_url", "https://www.google.com");
-        navigateOrSearch(home);
+        boolean restoreLast = prefs.getBoolean("restore_last_url", true);
+        String startUrl = restoreLast
+                ? prefs.getString("last_url", prefs.getString("home_url", "https://www.google.com"))
+                : prefs.getString("home_url", "https://www.google.com");
+        navigateOrSearch(startUrl);
         checkForUpdates(true);
     }
 
@@ -242,6 +261,7 @@ public class MainActivity extends Activity {
         statsText.setTextColor(Color.parseColor(accent));
 
         if (bottomBar) {
+            rootLayout.addView(pullBanner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             rootLayout.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             rootLayout.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
             rootLayout.addView(statsBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -250,6 +270,7 @@ public class MainActivity extends Activity {
             rootLayout.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             rootLayout.addView(statsBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             rootLayout.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+            rootLayout.addView(pullBanner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             rootLayout.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         }
 
@@ -276,6 +297,8 @@ public class MainActivity extends Activity {
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setDatabaseEnabled(true);
+        ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+        ws.setSaveFormData(true);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
         ws.setSupportZoom(true);
@@ -284,6 +307,32 @@ public class MainActivity extends Activity {
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+
+        // Pull-to-refresh gesture when WebView is scrolled to top
+        webView.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                touchStartY = ev.getY();
+                pulling = (webView.getScrollY() == 0);
+            } else if (ev.getAction() == MotionEvent.ACTION_MOVE && pulling) {
+                float dy = ev.getY() - touchStartY;
+                if (dy > dp(28) && webView.getScrollY() == 0) {
+                    pullBanner.setVisibility(View.VISIBLE);
+                    pullBanner.setText(dy > dp(90) ? "Release to refresh..." : "Pull down to refresh");
+                } else if (dy < dp(10)) {
+                    pullBanner.setVisibility(View.GONE);
+                }
+            } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                float dy = ev.getY() - touchStartY;
+                if (pulling && dy > dp(90) && webView.getScrollY() == 0) {
+                    pullBanner.setText("Refreshing...");
+                    webView.reload();
+                } else {
+                    pullBanner.setVisibility(View.GONE);
+                }
+                pulling = false;
+            }
+            return false;
+        });
 
         webView.addJavascriptInterface(new HarJsBridge(), "HarBridge");
 
@@ -309,7 +358,14 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 urlInput.setText(url);
+                pullBanner.setVisibility(View.GONE);
                 view.evaluateJavascript(HAR_HOOK_JS, null);
+                // Persist cookies, logins, last URL, and history
+                CookieManager.getInstance().flush();
+                if (url != null && url.startsWith("http")) {
+                    prefs.edit().putString("last_url", url).apply();
+                    dataStore.addHistory(url, view.getTitle());
+                }
             }
 
             @Override
@@ -359,9 +415,21 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(urlInput.getWindowToken(), 0);
+            }
+            urlInput.clearFocus();
+        } catch (Exception ignored) {
+        }
+    }
+
     private void navigateOrSearch(String raw) {
         String q = raw != null ? raw.trim() : "";
         if (q.isEmpty()) return;
+        hideKeyboard();
         boolean looksLikeUrl = q.startsWith("http://") || q.startsWith("https://")
                 || (!q.contains(" ") && (q.contains(".") || q.startsWith("localhost")));
         if (looksLikeUrl) {
@@ -490,10 +558,14 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 4, 3, "Saved HAR Files");
         menu.getMenu().add(0, 9, 4, "Save All Resources (ZIP)");
         menu.getMenu().add(0, 10, 5, "Saved Resource ZIPs");
-        menu.getMenu().add(0, 5, 6, "Clear Capture");
-        menu.getMenu().add(0, 6, 7, "Custom UI View");
-        menu.getMenu().add(0, 7, 8, "Reload Page");
-        menu.getMenu().add(0, 8, 9, "Check for Updates (v" + getCurrentVersionName() + ")");
+        menu.getMenu().add(0, 11, 6, "Bookmark This Page");
+        menu.getMenu().add(0, 12, 7, "Bookmarks (" + dataStore.getBookmarks().size() + ")");
+        menu.getMenu().add(0, 13, 8, "History (" + dataStore.getHistory().size() + ")");
+        menu.getMenu().add(0, 14, 9, "Cookies & Saved Data");
+        menu.getMenu().add(0, 5, 10, "Clear Capture");
+        menu.getMenu().add(0, 6, 11, "Custom UI View");
+        menu.getMenu().add(0, 7, 12, "Reload Page");
+        menu.getMenu().add(0, 8, 13, "Check for Updates (v" + getCurrentVersionName() + ")");
 
         menu.setOnMenuItemClickListener((MenuItem item) -> {
             switch (item.getItemId()) {
@@ -514,6 +586,19 @@ public class MainActivity extends Activity {
                     return true;
                 case 10:
                     showSavedResourceArchivesDialog();
+                    return true;
+                case 11:
+                    boolean added = dataStore.toggleBookmark(webView.getUrl(), webView.getTitle());
+                    Toast.makeText(this, added ? "Bookmarked!" : "Bookmark removed.", Toast.LENGTH_SHORT).show();
+                    return true;
+                case 12:
+                    showBookmarksDialog();
+                    return true;
+                case 13:
+                    showHistoryDialog();
+                    return true;
+                case 14:
+                    showCookiesAndDataDialog();
                     return true;
                 case 5:
                     recorder.clear();
@@ -557,6 +642,10 @@ public class MainActivity extends Activity {
         cbDesktop.setText("Desktop User-Agent");
         cbDesktop.setChecked(prefs.getBoolean("desktop_ua", false));
 
+        CheckBox cbRestore = new CheckBox(this);
+        cbRestore.setText("Restore Last Visited Page on Launch");
+        cbRestore.setChecked(prefs.getBoolean("restore_last_url", true));
+
         TextView lblColor = new TextView(this);
         lblColor.setText("Accent Color:");
         lblColor.setPadding(0, dp(8), 0, dp(4));
@@ -575,6 +664,7 @@ public class MainActivity extends Activity {
         box.addView(cbNav);
         box.addView(cbStats);
         box.addView(cbDesktop);
+        box.addView(cbRestore);
         box.addView(lblColor);
         box.addView(spAccent);
         box.addView(lblHome);
@@ -589,6 +679,7 @@ public class MainActivity extends Activity {
                             .putBoolean("show_nav_btns", cbNav.isChecked())
                             .putBoolean("show_stats_bar", cbStats.isChecked())
                             .putBoolean("desktop_ua", cbDesktop.isChecked())
+                            .putBoolean("restore_last_url", cbRestore.isChecked())
                             .putInt("accent_idx", spAccent.getSelectedItemPosition())
                             .putString("home_url", etHome.getText().toString().trim())
                             .apply();
@@ -1122,6 +1213,131 @@ public class MainActivity extends Activity {
         if (b < 1024) return b + " B";
         if (b < 1024 * 1024) return String.format(Locale.US, "%.1f KB", b / 1024.0);
         return String.format(Locale.US, "%.2f MB", b / (1024.0 * 1024.0));
+    }
+
+    private void showBookmarksDialog() {
+        List<BrowserDataStore.BookmarkItem> list = dataStore.getBookmarks();
+        if (list.isEmpty()) {
+            Toast.makeText(this, "No bookmarks saved yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            BrowserDataStore.BookmarkItem b = list.get(i);
+            labels[i] = b.title + "\n" + b.url;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Bookmarks (" + list.size() + ")")
+                .setItems(labels, (d, idx) -> {
+                    BrowserDataStore.BookmarkItem b = list.get(idx);
+                    new AlertDialog.Builder(this)
+                            .setTitle(b.title)
+                            .setItems(new String[]{"Open Page", "Delete Bookmark"}, (d2, w) -> {
+                                if (w == 0) navigateOrSearch(b.url);
+                                else {
+                                    dataStore.removeBookmarkAt(idx);
+                                    Toast.makeText(this, "Bookmark deleted.", Toast.LENGTH_SHORT).show();
+                                }
+                            }).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showHistoryDialog() {
+        List<BrowserDataStore.HistoryItem> all = dataStore.getHistory();
+        if (all.isEmpty()) {
+            Toast.makeText(this, "No browsing history yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        EditText search = new EditText(this);
+        search.setHint("Search history...");
+        search.setSingleLine(true);
+
+        ListView lv = new ListView(this);
+        List<BrowserDataStore.HistoryItem> filtered = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels);
+        lv.setAdapter(adapter);
+
+        Runnable refresh = () -> {
+            String q = search.getText().toString().trim().toLowerCase(Locale.US);
+            filtered.clear();
+            labels.clear();
+            for (BrowserDataStore.HistoryItem h : all) {
+                String line = h.title + " (" + h.visitedAt + ")\n" + h.url;
+                if (q.isEmpty() || line.toLowerCase(Locale.US).contains(q)) {
+                    filtered.add(h);
+                    labels.add(line);
+                }
+            }
+            adapter.notifyDataSetChanged();
+        };
+        refresh.run();
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refresh.run(); }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        lv.setOnItemClickListener((parent, view, pos, id) -> navigateOrSearch(filtered.get(pos).url));
+        box.addView(search);
+        box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340)));
+
+        new AlertDialog.Builder(this)
+                .setTitle("History (" + all.size() + ")")
+                .setView(box)
+                .setPositiveButton("Clear All", (d, w) -> {
+                    dataStore.clearHistory();
+                    Toast.makeText(this, "History cleared.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showCookiesAndDataDialog() {
+        String url = webView.getUrl() != null ? webView.getUrl() : "";
+        String cookies = CookieManager.getInstance().getCookie(url);
+        String display = (cookies != null && !cookies.isEmpty()) ? cookies : "(No cookies saved for this URL)";
+        ScrollView sv = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(dp(14), dp(14), dp(14), dp(14));
+        tv.setText("URL: " + url + "\n\nCookies:\n" + display + "\n\nAll cookies, logins, bookmarks, and history are saved automatically on disk.");
+        sv.addView(tv);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Cookies & Saved Data")
+                .setView(sv)
+                .setPositiveButton("Copy Cookies", (d, w) -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Cookies", display));
+                    Toast.makeText(this, "Cookies copied!", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("Clear All Cookies", (d, w) -> {
+                    CookieManager.getInstance().removeAllCookies(null);
+                    CookieManager.getInstance().flush();
+                    Toast.makeText(this, "All cookies cleared.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        CookieManager.getInstance().flush();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        CookieManager.getInstance().flush();
     }
 
     @Override
