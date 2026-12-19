@@ -19,6 +19,7 @@ if ($ManifestText -match 'android:versionName="([^"]+)"') {
 }
 
 $BuildDir = Join-Path $Root "build"
+$ResCompiledZip = Join-Path $BuildDir "res.zip"
 $ObjDir = Join-Path $BuildDir "obj"
 $DexDir = Join-Path $BuildDir "dex"
 $KeystoreDir = Join-Path $Root "keystore"
@@ -31,8 +32,15 @@ if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $ObjDir, $DexDir, $KeystoreDir | Out-Null
 
 Write-Host "Building HAR Browser v$Version..."
-Write-Host "1. Linking manifest & resources with aapt2..."
-& $Aapt2 link --manifest $ManifestPath -I $PlatformJar -o $UnalignedApk --auto-add-overlay
+Write-Host "1. Compiling & linking manifest + icons with aapt2..."
+$ResDir = Join-Path $Root "res"
+if (Test-Path $ResDir) {
+  & $Aapt2 compile --dir $ResDir -o $ResCompiledZip
+  if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
+  & $Aapt2 link --manifest $ManifestPath -I $PlatformJar -R $ResCompiledZip -o $UnalignedApk --auto-add-overlay
+} else {
+  & $Aapt2 link --manifest $ManifestPath -I $PlatformJar -o $UnalignedApk --auto-add-overlay
+}
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 Write-Host "2. Compiling Java sources..."

@@ -2,7 +2,11 @@ package com.fs.harbrowser;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -10,7 +14,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MenuItem;
@@ -25,12 +31,16 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -44,19 +54,34 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends Activity {
+    private LinearLayout rootLayout;
+    private LinearLayout toolbar;
+    private LinearLayout statsBar;
+    private TextView statsText;
+    private Button backBtn;
+    private Button fwdBtn;
     private WebView webView;
     private EditText urlInput;
     private ProgressBar progressBar;
     private TextView recBadge;
     private TextView updBadge;
     private HarRecorder recorder;
+    private SharedPreferences prefs;
 
-    private static final String DEFAULT_URL = "https://app.eclesiar.com";
+    private static final String PREFS_NAME = "har_browser_ui";
     private static final String GITHUB_LATEST_API = "https://api.github.com/repos/meetvora1883/har-browser/releases/latest";
+
+    private static final String[] ACCENT_NAMES = {"Cyan", "Emerald", "Amber", "Purple", "Rose"};
+    private static final String[] ACCENT_COLORS = {"#38BDF8", "#22C55E", "#F59E0B", "#A855F7", "#F43F5E"};
 
     private static final String HAR_HOOK_JS =
             "(function(){"
@@ -108,27 +133,27 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         recorder = new HarRecorder(this);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0B1120"));
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.setBackgroundColor(Color.parseColor("#0B1120"));
 
-        // Top Toolbar
-        LinearLayout toolbar = new LinearLayout(this);
+        toolbar = new LinearLayout(this);
         toolbar.setOrientation(LinearLayout.HORIZONTAL);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setBackgroundColor(Color.parseColor("#151E32"));
         toolbar.setPadding(dp(6), dp(6), dp(6), dp(6));
 
-        Button backBtn = makeIconBtn("<");
+        backBtn = makeIconBtn("<");
         backBtn.setOnClickListener(v -> { if (webView.canGoBack()) webView.goBack(); });
 
-        Button fwdBtn = makeIconBtn(">");
+        fwdBtn = makeIconBtn(">");
         fwdBtn.setOnClickListener(v -> { if (webView.canGoForward()) webView.goForward(); });
 
         urlInput = new EditText(this);
-        urlInput.setText(DEFAULT_URL);
+        urlInput.setHint("Search Google or enter URL...");
         urlInput.setSingleLine(true);
         urlInput.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -138,20 +163,19 @@ public class MainActivity extends Activity {
         urlInput.setPadding(dp(10), dp(8), dp(10), dp(8));
         urlInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         urlInput.setOnEditorActionListener((v, actionId, event) -> {
-            navigateTo(urlInput.getText().toString());
+            navigateOrSearch(urlInput.getText().toString());
             return true;
         });
         LinearLayout.LayoutParams urlLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         urlLp.setMargins(dp(4), 0, dp(4), 0);
 
         Button goBtn = makeIconBtn("Go");
-        goBtn.setOnClickListener(v -> navigateTo(urlInput.getText().toString()));
+        goBtn.setOnClickListener(v -> navigateOrSearch(urlInput.getText().toString()));
 
         recBadge = new TextView(this);
         recBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         recBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
-        recBadge.setOnClickListener(v -> toggleRecording());
-        updateRecBadge();
+        recBadge.setOnClickListener(v -> handleRecTap());
 
         updBadge = new TextView(this);
         updBadge.setText("UPD");
@@ -162,7 +186,7 @@ public class MainActivity extends Activity {
         updBadge.setVisibility(View.GONE);
         updBadge.setOnClickListener(v -> checkForUpdates(false));
 
-        Button menuBtn = makeIconBtn("\u22EE"); // 3-dots vertical ellipsis
+        Button menuBtn = makeIconBtn("\u22EE");
         menuBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         menuBtn.setOnClickListener(this::showThreeDotsMenu);
 
@@ -174,6 +198,14 @@ public class MainActivity extends Activity {
         toolbar.addView(updBadge);
         toolbar.addView(menuBtn);
 
+        statsBar = new LinearLayout(this);
+        statsBar.setBackgroundColor(Color.parseColor("#0F172A"));
+        statsBar.setPadding(dp(10), dp(4), dp(10), dp(4));
+        statsText = new TextView(this);
+        statsText.setTextColor(Color.parseColor("#94A3B8"));
+        statsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        statsBar.addView(statsText);
+
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
         progressBar.setVisibility(View.GONE);
@@ -181,13 +213,46 @@ public class MainActivity extends Activity {
         webView = new WebView(this);
         setupWebView();
 
-        root.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
-        root.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        applyCustomUiLayout();
+        updateRecBadge();
+        setContentView(rootLayout);
 
-        setContentView(root);
-        navigateTo(DEFAULT_URL);
+        String home = prefs.getString("home_url", "https://www.google.com");
+        navigateOrSearch(home);
         checkForUpdates(true);
+    }
+
+    private void applyCustomUiLayout() {
+        rootLayout.removeAllViews();
+        boolean bottomBar = prefs.getBoolean("bottom_toolbar", false);
+        boolean showNav = prefs.getBoolean("show_nav_btns", true);
+        boolean showStats = prefs.getBoolean("show_stats_bar", true);
+        int accentIdx = prefs.getInt("accent_idx", 0);
+        String accent = ACCENT_COLORS[Math.max(0, Math.min(accentIdx, ACCENT_COLORS.length - 1))];
+
+        backBtn.setVisibility(showNav ? View.VISIBLE : View.GONE);
+        fwdBtn.setVisibility(showNav ? View.VISIBLE : View.GONE);
+        statsBar.setVisibility(showStats ? View.VISIBLE : View.GONE);
+        toolbar.setBackgroundColor(Color.parseColor("#151E32"));
+        statsText.setTextColor(Color.parseColor(accent));
+
+        if (bottomBar) {
+            rootLayout.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            rootLayout.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+            rootLayout.addView(statsBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            rootLayout.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            rootLayout.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            rootLayout.addView(statsBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            rootLayout.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+            rootLayout.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+
+        boolean desktopUa = prefs.getBoolean("desktop_ua", false);
+        WebSettings ws = webView.getSettings();
+        ws.setUserAgentString(desktopUa
+                ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                : null);
     }
 
     private Button makeIconBtn(String text) {
@@ -195,9 +260,9 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setTextColor(Color.WHITE);
         b.setBackgroundColor(Color.TRANSPARENT);
-        b.setMinimumWidth(dp(36));
-        b.setMinWidth(dp(36));
-        b.setPadding(dp(6), dp(4), dp(6), dp(4));
+        b.setMinimumWidth(dp(34));
+        b.setMinWidth(dp(34));
+        b.setPadding(dp(5), dp(4), dp(5), dp(4));
         return b;
     }
 
@@ -289,24 +354,106 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void navigateTo(String raw) {
-        String u = raw != null ? raw.trim() : "";
-        if (u.isEmpty()) return;
-        if (!u.startsWith("http://") && !u.startsWith("https://")) {
-            u = "https://" + u;
+    private void navigateOrSearch(String raw) {
+        String q = raw != null ? raw.trim() : "";
+        if (q.isEmpty()) return;
+        boolean looksLikeUrl = q.startsWith("http://") || q.startsWith("https://")
+                || (!q.contains(" ") && (q.contains(".") || q.startsWith("localhost")));
+        if (looksLikeUrl) {
+            String u = (q.startsWith("http://") || q.startsWith("https://")) ? q : "https://" + q;
+            webView.loadUrl(u);
+        } else {
+            try {
+                webView.loadUrl("https://www.google.com/search?q=" + URLEncoder.encode(q, "UTF-8"));
+            } catch (Exception e) {
+                webView.loadUrl("https://www.google.com");
+            }
         }
-        webView.loadUrl(u);
     }
 
-    private void toggleRecording() {
+    private void handleRecTap() {
         if (recorder.isRecording()) {
-            File f = recorder.stopRecording();
-            Toast.makeText(this, "Stopped. Saved: " + (f != null ? f.getName() : ""), Toast.LENGTH_LONG).show();
+            confirmStopRecording();
         } else {
-            File f = recorder.startRecording();
-            Toast.makeText(this, "Recording HAR -> " + f.getName(), Toast.LENGTH_SHORT).show();
+            recorder.startRecording();
+            Toast.makeText(this, "HAR Recording Started", Toast.LENGTH_SHORT).show();
+            updateRecBadge();
         }
-        updateRecBadge();
+    }
+
+    private void confirmStopRecording() {
+        new AlertDialog.Builder(this)
+                .setTitle("Stop HAR Recording?")
+                .setMessage("Captured " + recorder.getEntryCount() + " requests (" + formatBytes(recorder.getTotalBytesCaptured()) + ").\nDo you want to stop and save?")
+                .setPositiveButton("Stop & Save", (d, w) -> {
+                    recorder.stopRecordingOnly();
+                    updateRecBadge();
+                    promptSaveHarFilename();
+                })
+                .setNegativeButton("Continue Recording", null)
+                .show();
+    }
+
+    private void promptSaveHarFilename() {
+        String defName = "capture_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".har";
+        EditText input = new EditText(this);
+        input.setText(defName);
+        input.setSingleLine(true);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(10), dp(18), dp(4));
+        box.addView(input);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Save HAR File Name")
+                .setMessage("Enter filename to save (" + formatBytes(recorder.getTotalBytesCaptured()) + "):")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> exportHarWithProgress(input.getText().toString()))
+                .setNegativeButton("Keep in Buffer", null)
+                .show();
+    }
+
+    private void exportHarWithProgress(String fileName) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(16), dp(20), dp(16));
+        TextView tv = new TextView(this);
+        tv.setText("Saving HAR... 0%");
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        box.addView(tv);
+        box.addView(pb);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Saving HAR File")
+                .setView(box)
+                .setCancelable(false)
+                .show();
+
+        new Thread(() -> {
+            try {
+                File out = recorder.saveToHarFile(fileName, (pct, done, tot) ->
+                        runOnUiThread(() -> {
+                            pb.setProgress(pct);
+                            tv.setText("Saving: " + pct + "% (" + formatBytes(done) + " / " + formatBytes(tot) + ")");
+                        }));
+                runOnUiThread(() -> {
+                    dlg.dismiss();
+                    new AlertDialog.Builder(this)
+                            .setTitle("HAR Saved")
+                            .setMessage("File: " + out.getName() + "\nSize: " + formatBytes(out.length()))
+                            .setPositiveButton("Share / Export", (d, w) -> shareHarFile(out))
+                            .setNegativeButton("Done", null)
+                            .show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    dlg.dismiss();
+                    Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
     }
 
     private void updateRecBadge() {
@@ -319,31 +466,38 @@ public class MainActivity extends Activity {
             recBadge.setTextColor(Color.LTGRAY);
             recBadge.setBackgroundColor(Color.parseColor("#334155"));
         }
+        statsText.setText(String.format(
+                Locale.US,
+                "Reqs: %d  |  Data: %s  |  2xx: %d  4xx: %d  5xx: %d",
+                recorder.getEntryCount(),
+                formatBytes(recorder.getTotalBytesCaptured()),
+                recorder.getCount2xx(),
+                recorder.getCount4xx(),
+                recorder.getCount5xx()
+        ));
     }
 
     private void showThreeDotsMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add(0, 1, 0, recorder.isRecording() ? "Stop HAR Recording" : "Start HAR Recording");
         menu.getMenu().add(0, 2, 1, "View Live HAR Data (" + recorder.getEntryCount() + ")");
-        menu.getMenu().add(0, 3, 2, "Save & Share HAR File");
+        menu.getMenu().add(0, 3, 2, "Save HAR File As...");
         menu.getMenu().add(0, 4, 3, "Saved HAR Files");
         menu.getMenu().add(0, 5, 4, "Clear Capture");
-        menu.getMenu().add(0, 6, 5, "Reload Page");
-        menu.getMenu().add(0, 7, 6, "Check for Updates (v" + getCurrentVersionName() + ")");
+        menu.getMenu().add(0, 6, 5, "Custom UI View");
+        menu.getMenu().add(0, 7, 6, "Reload Page");
+        menu.getMenu().add(0, 8, 7, "Check for Updates (v" + getCurrentVersionName() + ")");
 
         menu.setOnMenuItemClickListener((MenuItem item) -> {
             switch (item.getItemId()) {
                 case 1:
-                    toggleRecording();
+                    handleRecTap();
                     return true;
                 case 2:
-                    showHarEntriesDialog("Live Captured HAR (" + recorder.getEntryCount() + ")", recorder.getEntriesSnapshot());
+                    showLiveHarViewer();
                     return true;
                 case 3:
-                    File saved = recorder.getActiveFile() != null ? recorder.getActiveFile() : recorder.saveAsNewFile();
-                    if (recorder.isRecording()) recorder.stopRecording();
-                    updateRecBadge();
-                    shareHarFile(saved);
+                    promptSaveHarFilename();
                     return true;
                 case 4:
                     showSavedFilesDialog();
@@ -354,9 +508,12 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Captured entries cleared.", Toast.LENGTH_SHORT).show();
                     return true;
                 case 6:
-                    webView.reload();
+                    showCustomUiDialog();
                     return true;
                 case 7:
+                    webView.reload();
+                    return true;
+                case 8:
                     checkForUpdates(false);
                     return true;
                 default:
@@ -364,6 +521,147 @@ public class MainActivity extends Activity {
             }
         });
         menu.show();
+    }
+
+    private void showCustomUiDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(12), dp(18), dp(8));
+
+        CheckBox cbBottom = new CheckBox(this);
+        cbBottom.setText("Toolbar at Bottom");
+        cbBottom.setChecked(prefs.getBoolean("bottom_toolbar", false));
+
+        CheckBox cbNav = new CheckBox(this);
+        cbNav.setText("Show Back / Forward Buttons");
+        cbNav.setChecked(prefs.getBoolean("show_nav_btns", true));
+
+        CheckBox cbStats = new CheckBox(this);
+        cbStats.setText("Show Live Network Stats Bar");
+        cbStats.setChecked(prefs.getBoolean("show_stats_bar", true));
+
+        CheckBox cbDesktop = new CheckBox(this);
+        cbDesktop.setText("Desktop User-Agent");
+        cbDesktop.setChecked(prefs.getBoolean("desktop_ua", false));
+
+        TextView lblColor = new TextView(this);
+        lblColor.setText("Accent Color:");
+        lblColor.setPadding(0, dp(8), 0, dp(4));
+        Spinner spAccent = new Spinner(this);
+        spAccent.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, ACCENT_NAMES));
+        spAccent.setSelection(prefs.getInt("accent_idx", 0));
+
+        TextView lblHome = new TextView(this);
+        lblHome.setText("Default Home URL:");
+        lblHome.setPadding(0, dp(8), 0, dp(4));
+        EditText etHome = new EditText(this);
+        etHome.setText(prefs.getString("home_url", "https://www.google.com"));
+        etHome.setSingleLine(true);
+
+        box.addView(cbBottom);
+        box.addView(cbNav);
+        box.addView(cbStats);
+        box.addView(cbDesktop);
+        box.addView(lblColor);
+        box.addView(spAccent);
+        box.addView(lblHome);
+        box.addView(etHome);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Custom UI View")
+                .setView(box)
+                .setPositiveButton("Apply", (d, w) -> {
+                    prefs.edit()
+                            .putBoolean("bottom_toolbar", cbBottom.isChecked())
+                            .putBoolean("show_nav_btns", cbNav.isChecked())
+                            .putBoolean("show_stats_bar", cbStats.isChecked())
+                            .putBoolean("desktop_ua", cbDesktop.isChecked())
+                            .putInt("accent_idx", spAccent.getSelectedItemPosition())
+                            .putString("home_url", etHome.getText().toString().trim())
+                            .apply();
+                    applyCustomUiLayout();
+                    Toast.makeText(this, "UI View Updated", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showLiveHarViewer() {
+        List<HarRecorder.EntryMeta> all = recorder.getMetasSnapshot();
+        if (all.isEmpty()) {
+            Toast.makeText(this, "No HAR entries captured yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        EditText search = new EditText(this);
+        search.setHint("Filter by URL, method, or status...");
+        search.setSingleLine(true);
+
+        ListView lv = new ListView(this);
+        List<HarRecorder.EntryMeta> filtered = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels);
+        lv.setAdapter(adapter);
+
+        Runnable refresh = () -> {
+            String q = search.getText().toString().trim().toLowerCase(Locale.US);
+            filtered.clear();
+            labels.clear();
+            for (int i = all.size() - 1; i >= 0; i--) {
+                HarRecorder.EntryMeta m = all.get(i);
+                String line = "[" + m.status + "] " + m.method + " " + m.url + " (" + formatBytes(m.resBytes) + ")";
+                if (q.isEmpty() || line.toLowerCase(Locale.US).contains(q)) {
+                    filtered.add(m);
+                    labels.add(line);
+                }
+            }
+            adapter.notifyDataSetChanged();
+        };
+        refresh.run();
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refresh.run(); }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        lv.setOnItemClickListener((parent, view, pos, id) -> {
+            HarRecorder.EntryMeta m = filtered.get(pos);
+            showSingleEntryText("HAR Entry Details", recorder.readEntryPretty(m));
+        });
+
+        box.addView(search);
+        box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Live HAR Data (" + all.size() + " | " + formatBytes(recorder.getTotalBytesCaptured()) + ")")
+                .setView(box)
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showSingleEntryText(String title, String prettyJson) {
+        ScrollView sv = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(dp(14), dp(14), dp(14), dp(14));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setText(prettyJson);
+        sv.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(sv)
+                .setPositiveButton("Copy", (d, w) -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("HAR Entry", prettyJson));
+                    Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void showSavedFilesDialog() {
@@ -375,7 +673,7 @@ public class MainActivity extends Activity {
         String[] labels = new String[files.size()];
         for (int i = 0; i < files.size(); i++) {
             File f = files.get(i);
-            labels[i] = f.getName() + " (" + (f.length() / 1024) + " KB)";
+            labels[i] = f.getName() + " (" + formatBytes(f.length()) + ")";
         }
         new AlertDialog.Builder(this)
                 .setTitle("Saved HAR Files")
@@ -385,21 +683,14 @@ public class MainActivity extends Activity {
     }
 
     private void showSavedFileActions(File file) {
-        String[] actions = {"View HAR Data", "Share / Export HAR", "Delete File"};
+        String[] actions = {"View HAR Summary (Streamed)", "Share / Export HAR", "Delete File"};
         new AlertDialog.Builder(this)
-                .setTitle(file.getName())
+                .setTitle(file.getName() + " (" + formatBytes(file.length()) + ")")
                 .setItems(actions, (d, which) -> {
                     if (which == 0) {
-                        try {
-                            String raw = HarRecorder.readFileText(file);
-                            JSONObject root = new JSONObject(raw);
-                            JSONArray arr = root.getJSONObject("log").getJSONArray("entries");
-                            java.util.List<JSONObject> list = new java.util.ArrayList<>();
-                            for (int i = 0; i < arr.length(); i++) list.add(arr.getJSONObject(i));
-                            showHarEntriesDialog(file.getName() + " (" + list.size() + ")", list);
-                        } catch (Exception e) {
-                            Toast.makeText(this, "Failed to read HAR: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                        }
+                        List<String> summary = HarRecorder.readSavedHarSummary(file, 300);
+                        String text = summary.isEmpty() ? "No entries found." : String.join("\n\n", summary);
+                        showSingleEntryText(file.getName() + " (First " + summary.size() + " reqs)", text);
                     } else if (which == 1) {
                         shareHarFile(file);
                     } else if (which == 2) {
@@ -407,47 +698,6 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "Deleted " + file.getName(), Toast.LENGTH_SHORT).show();
                     }
                 })
-                .show();
-    }
-
-    private void showHarEntriesDialog(String title, List<JSONObject> list) {
-        if (list.isEmpty()) {
-            Toast.makeText(this, "No HAR entries to display.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String[] items = new String[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            JSONObject e = list.get(list.size() - 1 - i); // newest first
-            JSONObject req = e.optJSONObject("request");
-            JSONObject res = e.optJSONObject("response");
-            String m = req != null ? req.optString("method", "GET") : "GET";
-            String u = req != null ? req.optString("url", "") : "";
-            int st = res != null ? res.optInt("status", 0) : 0;
-            items[i] = "[" + st + "] " + m + " " + u;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setItems(items, (d, idx) -> showSingleEntryDetail(list.get(list.size() - 1 - idx)))
-                .setNegativeButton("Close", null)
-                .show();
-    }
-
-    private void showSingleEntryDetail(JSONObject entry) {
-        ScrollView sv = new ScrollView(this);
-        TextView tv = new TextView(this);
-        tv.setTextIsSelectable(true);
-        tv.setPadding(dp(14), dp(14), dp(14), dp(14));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        try {
-            tv.setText(entry.toString(2));
-        } catch (Exception e) {
-            tv.setText(entry.toString());
-        }
-        sv.addView(tv);
-        new AlertDialog.Builder(this)
-                .setTitle("HAR Entry Details")
-                .setView(sv)
-                .setNegativeButton("Close", null)
                 .show();
     }
 
@@ -464,21 +714,12 @@ public class MainActivity extends Activity {
         startActivity(Intent.createChooser(share, "Export HAR File"));
     }
 
-    @Override
-    public void onBackPressed() {
-        if (webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
-        }
-    }
-
     private String getCurrentVersionName() {
         try {
             PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return pi.versionName != null ? pi.versionName : "1.0.0";
+            return pi.versionName != null ? pi.versionName : "1.1.0";
         } catch (Exception e) {
-            return "1.0.0";
+            return "1.1.0";
         }
     }
 
@@ -499,9 +740,7 @@ public class MainActivity extends Activity {
     }
 
     private void checkForUpdates(boolean silent) {
-        if (!silent) {
-            Toast.makeText(this, "Checking for updates...", Toast.LENGTH_SHORT).show();
-        }
+        if (!silent) Toast.makeText(this, "Checking for updates...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
                 HttpURLConnection conn = (HttpURLConnection) new URL(GITHUB_LATEST_API).openConnection();
@@ -557,7 +796,7 @@ public class MainActivity extends Activity {
                     } else {
                         updBadge.setVisibility(View.GONE);
                         if (!silent) {
-                            Toast.makeText(this, "You are on the latest version (v" + current + ")", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Latest version installed (v" + current + ")", Toast.LENGTH_SHORT).show();
                         }
                     }
                 });
@@ -581,7 +820,6 @@ public class MainActivity extends Activity {
         statusTv.setText("Starting download... 0%");
         ProgressBar dlBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         dlBar.setMax(100);
-        dlBar.setProgress(0);
         box.addView(statusTv);
         box.addView(dlBar);
 
@@ -614,13 +852,12 @@ public class MainActivity extends Activity {
                         int pct = total > 0 ? (int) ((downloaded * 100L) / total) : 0;
                         if (pct != lastPct) {
                             lastPct = pct;
-                            final long dlKb = downloaded / 1024;
-                            final long totKb = total > 0 ? total / 1024 : 0;
+                            final long dl = downloaded;
                             runOnUiThread(() -> {
                                 dlBar.setProgress(pct);
                                 statusTv.setText(total > 0
-                                        ? "Downloading: " + pct + "% (" + dlKb + " / " + totKb + " KB)"
-                                        : "Downloading: " + dlKb + " KB");
+                                        ? "Downloading: " + pct + "% (" + formatBytes(dl) + " / " + formatBytes(total) + ")"
+                                        : "Downloading: " + formatBytes(dl));
                             });
                         }
                     }
@@ -641,6 +878,18 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    private static String formatBytes(long b) {
+        if (b < 1024) return b + " B";
+        if (b < 1024 * 1024) return String.format(Locale.US, "%.1f KB", b / 1024.0);
+        return String.format(Locale.US, "%.2f MB", b / (1024.0 * 1024.0));
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView.canGoBack()) webView.goBack();
+        else super.onBackPressed();
     }
 
     private int dp(int v) {

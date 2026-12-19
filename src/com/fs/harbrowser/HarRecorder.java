@@ -4,10 +4,13 @@ import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -19,16 +22,46 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 public class HarRecorder {
+    public static class EntryMeta {
+        public final String method;
+        public final String url;
+        public final int status;
+        public final String mime;
+        public final long resBytes;
+        public final long durationMs;
+        public final long offset;
+        public final int length;
+
+        public EntryMeta(String method, String url, int status, String mime, long resBytes, long durationMs, long offset, int length) {
+            this.method = method;
+            this.url = url;
+            this.status = status;
+            this.mime = mime;
+            this.resBytes = resBytes;
+            this.durationMs = durationMs;
+            this.offset = offset;
+            this.length = length;
+        }
+    }
+
+    public interface ProgressCallback {
+        void onProgress(int pct, long doneBytes, long totalBytes);
+    }
+
     private final File harDir;
-    private final List<JSONObject> entries = new ArrayList<>();
+    private final File streamFile;
+    private final List<EntryMeta> metas = new ArrayList<>();
+    private RandomAccessFile streamRaf = null;
     private boolean recording = false;
-    private File activeFile = null;
+    private long totalBytesCaptured = 0;
+    private int count2xx = 0;
+    private int count4xx = 0;
+    private int count5xx = 0;
 
     public HarRecorder(Context context) {
         this.harDir = new File(context.getExternalFilesDir(null), "hars");
-        if (!harDir.exists()) {
-            harDir.mkdirs();
-        }
+        if (!harDir.exists()) harDir.mkdirs();
+        this.streamFile = new File(harDir, ".active_stream.jsonl");
     }
 
     public synchronized boolean isRecording() {
@@ -36,33 +69,48 @@ public class HarRecorder {
     }
 
     public synchronized int getEntryCount() {
-        return entries.size();
+        return metas.size();
     }
 
-    public synchronized File getActiveFile() {
-        return activeFile;
+    public synchronized long getTotalBytesCaptured() {
+        return totalBytesCaptured;
     }
 
-    public synchronized File startRecording() {
-        recording = true;
-        String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        activeFile = new File(harDir, "capture_" + ts + ".har");
-        flushToFile(activeFile);
-        return activeFile;
-    }
+    public synchronized int getCount2xx() { return count2xx; }
+    public synchronized int getCount4xx() { return count4xx; }
+    public synchronized int getCount5xx() { return count5xx; }
 
-    public synchronized File stopRecording() {
-        recording = false;
-        if (activeFile != null) {
-            flushToFile(activeFile);
+    public synchronized void startRecording() {
+        try {
+            if (streamRaf == null) {
+                streamRaf = new RandomAccessFile(streamFile, "rw");
+                streamRaf.seek(streamRaf.length());
+            }
+            recording = true;
+        } catch (Exception ignored) {
         }
-        return activeFile;
+    }
+
+    public synchronized void stopRecordingOnly() {
+        recording = false;
     }
 
     public synchronized void clear() {
-        entries.clear();
-        if (activeFile != null && recording) {
-            flushToFile(activeFile);
+        metas.clear();
+        totalBytesCaptured = 0;
+        count2xx = 0;
+        count4xx = 0;
+        count5xx = 0;
+        try {
+            if (streamRaf != null) {
+                streamRaf.close();
+                streamRaf = null;
+            }
+            if (streamFile.exists()) streamFile.delete();
+            if (recording) {
+                streamRaf = new RandomAccessFile(streamFile, "rw");
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -80,13 +128,23 @@ public class HarRecorder {
     ) {
         if (!recording) return;
         try {
+            if (streamRaf == null) {
+                streamRaf = new RandomAccessFile(streamFile, "rw");
+                streamRaf.seek(streamRaf.length());
+            }
+
+            String m = method != null ? method.toUpperCase(Locale.US) : "GET";
+            String u = url != null ? url : "";
+            String mime = mimeType != null ? mimeType : "application/octet-stream";
+            byte[] resBytesArr = resBody != null ? resBody.getBytes(StandardCharsets.UTF_8) : new byte[0];
+
             JSONObject entry = new JSONObject();
             entry.put("startedDateTime", isoNow());
             entry.put("time", Math.max(0, durationMs));
 
             JSONObject req = new JSONObject();
-            req.put("method", method != null ? method.toUpperCase(Locale.US) : "GET");
-            req.put("url", url != null ? url : "");
+            req.put("method", m);
+            req.put("url", u);
             req.put("httpVersion", "HTTP/1.1");
             req.put("headers", parseHeaders(reqHeadersJson));
             req.put("queryString", new JSONArray());
@@ -107,13 +165,13 @@ public class HarRecorder {
             res.put("headers", parseHeaders(resHeadersJson));
             res.put("cookies", new JSONArray());
             JSONObject content = new JSONObject();
-            content.put("size", resBody != null ? resBody.length() : 0);
-            content.put("mimeType", mimeType != null ? mimeType : "application/octet-stream");
+            content.put("size", resBytesArr.length);
+            content.put("mimeType", mime);
             content.put("text", resBody != null ? resBody : "");
             res.put("content", content);
             res.put("redirectURL", "");
             res.put("headersSize", -1);
-            res.put("bodySize", resBody != null ? resBody.length() : 0);
+            res.put("bodySize", resBytesArr.length);
 
             entry.put("request", req);
             entry.put("response", res);
@@ -125,23 +183,94 @@ public class HarRecorder {
             timings.put("receive", 0);
             entry.put("timings", timings);
 
-            entries.add(entry);
-            if (activeFile != null) {
-                flushToFile(activeFile);
-            }
+            byte[] jsonBytes = entry.toString().getBytes(StandardCharsets.UTF_8);
+            long offset = streamRaf.getFilePointer();
+            streamRaf.write(jsonBytes);
+            streamRaf.write('\n');
+
+            metas.add(new EntryMeta(m, u, status, mime, resBytesArr.length, durationMs, offset, jsonBytes.length));
+            totalBytesCaptured += jsonBytes.length;
+            if (status >= 200 && status < 300) count2xx++;
+            else if (status >= 400 && status < 500) count4xx++;
+            else if (status >= 500) count5xx++;
         } catch (Exception ignored) {
         }
     }
 
-    public synchronized List<JSONObject> getEntriesSnapshot() {
-        return new ArrayList<>(entries);
+    public synchronized List<EntryMeta> getMetasSnapshot() {
+        return new ArrayList<>(metas);
     }
 
-    public synchronized File saveAsNewFile() {
-        String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        File out = new File(harDir, "manual_" + ts + ".har");
-        flushToFile(out);
-        return out;
+    public synchronized String readEntryPretty(EntryMeta meta) {
+        if (meta == null || !streamFile.exists()) return "{}";
+        try (RandomAccessFile raf = new RandomAccessFile(streamFile, "r")) {
+            raf.seek(meta.offset);
+            byte[] buf = new byte[meta.length];
+            raf.readFully(buf);
+            String raw = new String(buf, StandardCharsets.UTF_8);
+            if (raw.length() > 512 * 1024) {
+                return raw.substring(0, 512 * 1024) + "\n\n... [Truncated preview at 512 KB; full payload saved in HAR]";
+            }
+            return new JSONObject(raw).toString(2);
+        } catch (Exception e) {
+            return "Failed to read entry: " + e.getMessage();
+        }
+    }
+
+    public synchronized File saveToHarFile(String customName, ProgressCallback cb) throws Exception {
+        String clean = (customName == null ? "" : customName.trim()).replaceAll("[^A-Za-z0-9._-]", "_");
+        if (clean.isEmpty()) {
+            clean = "capture_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        }
+        if (!clean.toLowerCase(Locale.US).endsWith(".har")) {
+            clean = clean + ".har";
+        }
+        File outFile = new File(harDir, clean);
+
+        long totalBytes = streamFile.exists() ? streamFile.length() : 0;
+        long done = 0;
+
+        try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(outFile), 65536)) {
+            String header = "{\"log\":{\"version\":\"1.2\",\"creator\":{\"name\":\"HAR Browser APK\",\"version\":\"1.1.0\"},\"pages\":[],\"entries\":[\n";
+            out.write(header.getBytes(StandardCharsets.UTF_8));
+
+            if (streamFile.exists() && !metas.isEmpty()) {
+                try (BufferedInputStream in = new BufferedInputStream(new FileInputStream(streamFile), 65536)) {
+                    byte[] buf = new byte[65536];
+                    boolean firstLine = true;
+                    ByteArrayOutputStream lineBuf = new ByteArrayOutputStream();
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        for (int i = 0; i < n; i++) {
+                            byte b = buf[i];
+                            if (b == '\n') {
+                                if (lineBuf.size() > 0) {
+                                    if (!firstLine) out.write(",\n".getBytes(StandardCharsets.UTF_8));
+                                    firstLine = false;
+                                    out.write(lineBuf.toByteArray());
+                                    lineBuf.reset();
+                                }
+                            } else {
+                                lineBuf.write(b);
+                            }
+                        }
+                        done += n;
+                        if (cb != null && totalBytes > 0) {
+                            cb.onProgress((int) Math.min(99, (done * 100L) / totalBytes), done, totalBytes);
+                        }
+                    }
+                    if (lineBuf.size() > 0) {
+                        if (!firstLine) out.write(",\n".getBytes(StandardCharsets.UTF_8));
+                        out.write(lineBuf.toByteArray());
+                    }
+                }
+            }
+
+            out.write("\n]}}\n".getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        }
+        if (cb != null) cb.onProgress(100, totalBytes, totalBytes);
+        return outFile;
     }
 
     public synchronized List<File> listSavedFiles() {
@@ -151,41 +280,37 @@ public class HarRecorder {
         return Arrays.asList(files);
     }
 
-    public static String readFileText(File f) {
-        try (FileInputStream fis = new FileInputStream(f);
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
+    /**
+     * Streaming summary reader for large saved .har files (up to 300MB) without OOM.
+     */
+    public static List<String> readSavedHarSummary(File f, int maxItems) {
+        List<String> out = new ArrayList<>();
+        try (BufferedInputStream in = new BufferedInputStream(new FileInputStream(f), 65536)) {
+            byte[] buf = new byte[65536];
+            StringBuilder sb = new StringBuilder();
             int n;
-            while ((n = fis.read(buf)) != -1) {
-                bos.write(buf, 0, n);
-            }
-            return bos.toString("UTF-8");
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private void flushToFile(File file) {
-        try {
-            JSONObject log = new JSONObject();
-            log.put("version", "1.2");
-            JSONObject creator = new JSONObject();
-            creator.put("name", "HAR Browser APK");
-            creator.put("version", "1.0");
-            log.put("creator", creator);
-            log.put("pages", new JSONArray());
-            JSONArray arr = new JSONArray();
-            for (JSONObject e : entries) arr.put(e);
-            log.put("entries", arr);
-
-            JSONObject root = new JSONObject();
-            root.put("log", log);
-
-            try (FileOutputStream fos = new FileOutputStream(file)) {
-                fos.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
+            while ((n = in.read(buf)) != -1 && out.size() < maxItems) {
+                sb.append(new String(buf, 0, n, StandardCharsets.UTF_8));
+                // Extract "method":"..." and "url":"..." pairs
+                int idx;
+                while ((idx = sb.indexOf("\"method\":\"")) != -1 && out.size() < maxItems) {
+                    int mEnd = sb.indexOf("\"", idx + 10);
+                    int uStart = sb.indexOf("\"url\":\"", mEnd);
+                    if (mEnd == -1 || uStart == -1) break;
+                    int uEnd = sb.indexOf("\"", uStart + 7);
+                    if (uEnd == -1) break;
+                    String m = sb.substring(idx + 10, mEnd);
+                    String u = sb.substring(uStart + 7, uEnd);
+                    out.add(m + " " + u);
+                    sb.delete(0, uEnd + 1);
+                }
+                if (sb.length() > 131072) {
+                    sb.delete(0, sb.length() - 4096);
+                }
             }
         } catch (Exception ignored) {
         }
+        return out;
     }
 
     private static JSONArray parseHeaders(String headersJson) {
