@@ -58,9 +58,12 @@ import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class MainActivity extends Activity {
     private LinearLayout rootLayout;
@@ -75,6 +78,7 @@ public class MainActivity extends Activity {
     private TextView recBadge;
     private TextView updBadge;
     private HarRecorder recorder;
+    private ResourceSaver resourceSaver;
     private SharedPreferences prefs;
 
     private static final String PREFS_NAME = "har_browser_ui";
@@ -135,6 +139,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         recorder = new HarRecorder(this);
+        resourceSaver = new ResourceSaver(this);
 
         rootLayout = new LinearLayout(this);
         rootLayout.setOrientation(LinearLayout.VERTICAL);
@@ -483,10 +488,12 @@ public class MainActivity extends Activity {
         menu.getMenu().add(0, 2, 1, "View Live HAR Data (" + recorder.getEntryCount() + ")");
         menu.getMenu().add(0, 3, 2, "Save HAR File As...");
         menu.getMenu().add(0, 4, 3, "Saved HAR Files");
-        menu.getMenu().add(0, 5, 4, "Clear Capture");
-        menu.getMenu().add(0, 6, 5, "Custom UI View");
-        menu.getMenu().add(0, 7, 6, "Reload Page");
-        menu.getMenu().add(0, 8, 7, "Check for Updates (v" + getCurrentVersionName() + ")");
+        menu.getMenu().add(0, 9, 4, "Save All Resources (ZIP)");
+        menu.getMenu().add(0, 10, 5, "Saved Resource ZIPs");
+        menu.getMenu().add(0, 5, 6, "Clear Capture");
+        menu.getMenu().add(0, 6, 7, "Custom UI View");
+        menu.getMenu().add(0, 7, 8, "Reload Page");
+        menu.getMenu().add(0, 8, 9, "Check for Updates (v" + getCurrentVersionName() + ")");
 
         menu.setOnMenuItemClickListener((MenuItem item) -> {
             switch (item.getItemId()) {
@@ -501,6 +508,12 @@ public class MainActivity extends Activity {
                     return true;
                 case 4:
                     showSavedFilesDialog();
+                    return true;
+                case 9:
+                    startResourceSaverFlow();
+                    return true;
+                case 10:
+                    showSavedResourceArchivesDialog();
                     return true;
                 case 5:
                     recorder.clear();
@@ -712,6 +725,231 @@ public class MainActivity extends Activity {
         share.putExtra(Intent.EXTRA_STREAM, uri);
         share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivity(Intent.createChooser(share, "Export HAR File"));
+    }
+
+    private void shareResourceZip(File zipFile) {
+        if (zipFile == null || !zipFile.exists()) {
+            Toast.makeText(this, "ZIP archive not found.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Uri uri = Uri.parse("content://com.fs.harbrowser.fileprovider/resources/" + zipFile.getName());
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType("application/zip");
+        share.putExtra(Intent.EXTRA_STREAM, uri);
+        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(share, "Export Resources ZIP"));
+    }
+
+    private void startResourceSaverFlow() {
+        String currentUrl = webView.getUrl() != null ? webView.getUrl() : "";
+        String collectJs =
+                "(function(){"
+                + "var set={};"
+                + "try{performance.getEntriesByType('resource').forEach(function(e){if(e.name)set[e.name]=1;});}catch(e){}"
+                + "try{document.querySelectorAll('img[src],script[src],link[href],source[src],video[src],audio[src],iframe[src]').forEach(function(el){"
+                + "  var u=el.src||el.href; if(u) set[u]=1;"
+                + "});}catch(e){}"
+                + "return JSON.stringify({url:location.href,html:document.documentElement.outerHTML,resources:Object.keys(set)});"
+                + "})();";
+
+        Toast.makeText(this, "Scanning loaded page resources...", Toast.LENGTH_SHORT).show();
+        webView.evaluateJavascript(collectJs, value -> {
+            try {
+                String jsonStr = new org.json.JSONTokener(value).nextValue().toString();
+                JSONObject obj = new JSONObject(jsonStr);
+                String pageUrl = obj.optString("url", currentUrl);
+                String pageHtml = obj.optString("html", "");
+                JSONArray arr = obj.optJSONArray("resources");
+
+                LinkedHashSet<String> urlSet = new LinkedHashSet<>();
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        String u = arr.optString(i, "").trim();
+                        if (u.startsWith("http://") || u.startsWith("https://")) urlSet.add(u);
+                    }
+                }
+                // Include URLs from live HAR capture as well
+                for (HarRecorder.EntryMeta m : recorder.getMetasSnapshot()) {
+                    if (m.url != null && (m.url.startsWith("http://") || m.url.startsWith("https://"))) {
+                        urlSet.add(m.url);
+                    }
+                }
+
+                showResourceOptionsDialog(pageUrl, pageHtml, new ArrayList<>(urlSet));
+            } catch (Exception e) {
+                Toast.makeText(this, "Failed to scan resources: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void showResourceOptionsDialog(String pageUrl, String pageHtml, List<String> allUrls) {
+        Map<String, Integer> counts = ResourceSaver.countByCategory(allUrls);
+        String host = "site";
+        try {
+            String h = Uri.parse(pageUrl).getHost();
+            if (h != null && !h.isEmpty()) host = h.replaceAll("[^A-Za-z0-9._-]", "_");
+        } catch (Exception ignored) {}
+        String defaultZip = "resources_" + host + "_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".zip";
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(12), dp(18), dp(8));
+
+        TextView lbl = new TextView(this);
+        lbl.setText("Found " + allUrls.size() + " loaded resource URL(s) + current HTML.\nArchive Name:");
+        EditText etName = new EditText(this);
+        etName.setText(defaultZip);
+        etName.setSingleLine(true);
+
+        CheckBox cbHtml = new CheckBox(this);
+        cbHtml.setText("Main HTML Document (index.html)");
+        cbHtml.setChecked(true);
+
+        CheckBox cbJs = new CheckBox(this);
+        cbJs.setText("Scripts / JS (" + counts.get(ResourceSaver.CAT_JS) + ")");
+        cbJs.setChecked(true);
+
+        CheckBox cbCss = new CheckBox(this);
+        cbCss.setText("Stylesheets / CSS (" + counts.get(ResourceSaver.CAT_CSS) + ")");
+        cbCss.setChecked(true);
+
+        CheckBox cbImg = new CheckBox(this);
+        cbImg.setText("Images (" + counts.get(ResourceSaver.CAT_IMG) + ")");
+        cbImg.setChecked(true);
+
+        CheckBox cbFont = new CheckBox(this);
+        cbFont.setText("Fonts (" + counts.get(ResourceSaver.CAT_FONT) + ")");
+        cbFont.setChecked(true);
+
+        CheckBox cbMedia = new CheckBox(this);
+        cbMedia.setText("Media / Video / Audio (" + counts.get(ResourceSaver.CAT_MEDIA) + ")");
+        cbMedia.setChecked(true);
+
+        CheckBox cbOther = new CheckBox(this);
+        cbOther.setText("JSON / API / Other (" + counts.get(ResourceSaver.CAT_OTHER) + ")");
+        cbOther.setChecked(true);
+
+        box.addView(lbl);
+        box.addView(etName);
+        box.addView(cbHtml);
+        box.addView(cbJs);
+        box.addView(cbCss);
+        box.addView(cbImg);
+        box.addView(cbFont);
+        box.addView(cbMedia);
+        box.addView(cbOther);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Save All Resources (ZIP)")
+                .setView(sv)
+                .setPositiveButton("Download & Zip", (d, w) -> {
+                    Set<String> cats = new HashSet<>();
+                    if (cbHtml.isChecked()) cats.add(ResourceSaver.CAT_HTML);
+                    if (cbJs.isChecked()) cats.add(ResourceSaver.CAT_JS);
+                    if (cbCss.isChecked()) cats.add(ResourceSaver.CAT_CSS);
+                    if (cbImg.isChecked()) cats.add(ResourceSaver.CAT_IMG);
+                    if (cbFont.isChecked()) cats.add(ResourceSaver.CAT_FONT);
+                    if (cbMedia.isChecked()) cats.add(ResourceSaver.CAT_MEDIA);
+                    if (cbOther.isChecked()) cats.add(ResourceSaver.CAT_OTHER);
+                    runResourceDownload(etName.getText().toString(), pageUrl, pageHtml, cbHtml.isChecked(), allUrls, cats);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void runResourceDownload(
+            String archiveName,
+            String pageUrl,
+            String pageHtml,
+            boolean includeHtml,
+            List<String> allUrls,
+            Set<String> cats
+    ) {
+        String ua = webView.getSettings().getUserAgentString();
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(16), dp(20), dp(16));
+        TextView tv = new TextView(this);
+        tv.setText("Preparing resource download... 0%");
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        TextView fileTv = new TextView(this);
+        fileTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        fileTv.setTextColor(Color.GRAY);
+        box.addView(tv);
+        box.addView(pb);
+        box.addView(fileTv);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Saving All Resources")
+                .setView(box)
+                .setCancelable(false)
+                .show();
+
+        new Thread(() -> {
+            try {
+                ResourceSaver.SaveResult res = resourceSaver.saveAllToZip(
+                        archiveName, pageUrl, pageHtml, includeHtml, allUrls, cats, ua,
+                        (pct, done, total, bytesSaved, currentFile) -> runOnUiThread(() -> {
+                            pb.setProgress(pct);
+                            tv.setText(pct + "%  (" + done + "/" + total + " files  •  " + formatBytes(bytesSaved) + ")");
+                            fileTv.setText(currentFile);
+                        })
+                );
+                runOnUiThread(() -> {
+                    dlg.dismiss();
+                    new AlertDialog.Builder(this)
+                            .setTitle("Resources Saved")
+                            .setMessage("Archive: " + res.zipFile.getName()
+                                    + "\nSaved: " + res.savedCount + " files"
+                                    + "\nFailed/Skipped: " + res.failedCount
+                                    + "\nZIP Size: " + formatBytes(res.zipFile.length()))
+                            .setPositiveButton("Share / Export ZIP", (d, w) -> shareResourceZip(res.zipFile))
+                            .setNegativeButton("Done", null)
+                            .show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    dlg.dismiss();
+                    Toast.makeText(this, "Resource save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
+
+    private void showSavedResourceArchivesDialog() {
+        List<File> zips = resourceSaver.listSavedArchives();
+        if (zips.isEmpty()) {
+            Toast.makeText(this, "No saved resource ZIPs yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[zips.size()];
+        for (int i = 0; i < zips.size(); i++) {
+            File f = zips.get(i);
+            labels[i] = f.getName() + " (" + formatBytes(f.length()) + ")";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Saved Resource ZIPs")
+                .setItems(labels, (d, idx) -> {
+                    File z = zips.get(idx);
+                    String[] acts = {"Share / Export ZIP", "Delete Archive"};
+                    new AlertDialog.Builder(this)
+                            .setTitle(z.getName())
+                            .setItems(acts, (d2, w) -> {
+                                if (w == 0) shareResourceZip(z);
+                                else {
+                                    z.delete();
+                                    Toast.makeText(this, "Deleted " + z.getName(), Toast.LENGTH_SHORT).show();
+                                }
+                            })
+                            .show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private String getCurrentVersionName() {

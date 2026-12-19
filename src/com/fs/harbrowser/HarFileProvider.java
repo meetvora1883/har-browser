@@ -35,8 +35,10 @@ public class HarFileProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        if (uri != null && uri.toString().endsWith(".apk")) {
-            return "application/vnd.android.package-archive";
+        if (uri != null) {
+            String s = uri.toString().toLowerCase();
+            if (s.endsWith(".apk")) return "application/vnd.android.package-archive";
+            if (s.endsWith(".zip")) return "application/zip";
         }
         return "application/json";
     }
@@ -69,7 +71,12 @@ public class HarFileProvider extends ContentProvider {
         if (getContext() == null || uri == null) return null;
         List<String> segs = uri.getPathSegments();
         if (segs == null || segs.isEmpty()) return null;
-        String folder = segs.size() >= 2 && "updates".equals(segs.get(0)) ? "updates" : "hars";
+        String folder = "hars";
+        if (segs.size() >= 2) {
+            String f = segs.get(0);
+            if ("updates".equals(f)) folder = "updates";
+            else if ("resources".equals(f)) folder = "resources";
+        }
         String name = new File(segs.get(segs.size() - 1)).getName();
         File dir = new File(getContext().getExternalFilesDir(null), folder);
         return new File(dir, name);
