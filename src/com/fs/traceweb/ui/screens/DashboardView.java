@@ -87,20 +87,21 @@ public class DashboardView {
         sRow.setOrientation(LinearLayout.HORIZONTAL);
         sRow.setPadding(0, app.theme.dp(8), 0, 0);
 
-        Spinner spEngine = new Spinner(activity);
-        spEngine.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, SettingsManager.SEARCH_ENGINE_NAMES));
-        spEngine.setSelection(app.settings.getSearchEngineIndex());
-        spEngine.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p1, View v, int pos, long id) { app.settings.setSearchEngineIndex(pos); }
-            @Override public void onNothingSelected(AdapterView<?> p1) {}
-        });
+        Button engineBtn = UiComponents.secondaryButton(activity, app.theme,
+                "Engine: " + SettingsManager.SEARCH_ENGINE_NAMES[Math.max(0, Math.min(app.settings.getSearchEngineIndex(), SettingsManager.SEARCH_ENGINE_NAMES.length - 1))]);
+        engineBtn.setOnClickListener(v -> UiComponents.showMenuSheet(activity, app.theme, "Search Engine", null, SettingsManager.SEARCH_ENGINE_NAMES, pos -> {
+            app.settings.setSearchEngineIndex(pos);
+            engineBtn.setText("Engine: " + SettingsManager.SEARCH_ENGINE_NAMES[pos]);
+        }));
 
         Button clearBtn = UiComponents.secondaryButton(activity, app.theme, "Clear");
         clearBtn.setOnClickListener(v -> searchInput.setText(""));
         Button goBtn = UiComponents.primaryButton(activity, app.theme, "Go");
         goBtn.setOnClickListener(v -> actions.onSearchOrNavigate(searchInput.getText().toString()));
 
-        sRow.addView(spEngine, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
+        LinearLayout.LayoutParams engLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f);
+        engLp.setMargins(0, 0, app.theme.dp(6), 0);
+        sRow.addView(engineBtn, engLp);
         sRow.addView(clearBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         goLp.setMargins(app.theme.dp(6), 0, 0, 0);

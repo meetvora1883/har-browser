@@ -1,20 +1,19 @@
 package com.fs.harbrowser;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -33,8 +32,8 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -43,6 +42,7 @@ import com.fs.traceweb.app.AppContainer;
 import com.fs.traceweb.security.SecurityUtils;
 import com.fs.traceweb.storage.StorageManager;
 import com.fs.traceweb.tabs.BrowserTab;
+import com.fs.traceweb.ui.components.UiComponents;
 import com.fs.traceweb.ui.screens.AnalyticsScreen;
 import com.fs.traceweb.ui.screens.AnalyzerScreen;
 import com.fs.traceweb.ui.screens.BookmarksHistoryScreen;
@@ -64,6 +64,8 @@ public class MainActivity extends Activity {
     private AppContainer app;
     private LinearLayout rootLayout;
     private LinearLayout toolbar;
+    private HorizontalScrollView tabStripScroll;
+    private LinearLayout tabStripRow;
     private LinearLayout statsBar;
     private TextView statsText;
     private TextView secBadge;
@@ -149,14 +151,14 @@ public class MainActivity extends Activity {
         rootLayout.setOrientation(LinearLayout.VERTICAL);
         rootLayout.setBackgroundColor(app.theme.bg());
 
-        // Toolbar
+        // Custom Toolbar
         toolbar = new LinearLayout(this);
         toolbar.setOrientation(LinearLayout.HORIZONTAL);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setBackgroundColor(app.theme.toolbarBg());
         toolbar.setPadding(app.theme.dp(6), app.theme.dp(6), app.theme.dp(6), app.theme.dp(6));
 
-        Button homeBtn = iconBtn("⌂");
+        Button homeBtn = customToolbarBtn("⌂");
         homeBtn.setOnClickListener(v -> showDashboard());
 
         secBadge = new TextView(this);
@@ -164,14 +166,9 @@ public class MainActivity extends Activity {
         secBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         secBadge.setPadding(app.theme.dp(4), 0, app.theme.dp(2), 0);
 
-        urlInput = new EditText(this);
-        urlInput.setHint("Search or enter URL...");
-        urlInput.setSingleLine(true);
-        urlInput.setTextColor(app.theme.textPrimary());
-        urlInput.setHintTextColor(app.theme.textSecondary());
-        urlInput.setBackground(app.theme.inputDrawable());
-        urlInput.setPadding(app.theme.dp(10), app.theme.dp(6), app.theme.dp(10), app.theme.dp(6));
+        urlInput = UiComponents.styledInput(this, app.theme, "Search or enter URL...", "");
         urlInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, app.theme.sp(13));
+        urlInput.setPadding(app.theme.dp(10), app.theme.dp(6), app.theme.dp(10), app.theme.dp(6));
         urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
         urlInput.setOnEditorActionListener((v, act, ev) -> {
             navigateOrSearch(urlInput.getText().toString());
@@ -183,39 +180,51 @@ public class MainActivity extends Activity {
 
         recBadge = new TextView(this);
         recBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        recBadge.setTypeface(null, android.graphics.Typeface.BOLD);
-        recBadge.setPadding(app.theme.dp(7), app.theme.dp(4), app.theme.dp(7), app.theme.dp(4));
+        recBadge.setTypeface(null, Typeface.BOLD);
+        recBadge.setPadding(app.theme.dp(8), app.theme.dp(5), app.theme.dp(8), app.theme.dp(5));
         recBadge.setOnClickListener(v -> toggleRecordingWithPrompt());
 
         tabBadge = new TextView(this);
         tabBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tabBadge.setTypeface(null, Typeface.BOLD);
         tabBadge.setTextColor(app.theme.textPrimary());
-        tabBadge.setBackground(app.theme.rounded(app.theme.bgSecondary(), app.theme.border(), 6));
-        tabBadge.setPadding(app.theme.dp(7), app.theme.dp(3), app.theme.dp(7), app.theme.dp(3));
+        tabBadge.setBackground(UiComponents.pressable(app.theme, app.theme.bgSecondary(), app.theme.border(), 8));
+        tabBadge.setPadding(app.theme.dp(8), app.theme.dp(4), app.theme.dp(8), app.theme.dp(4));
         tabBadge.setOnClickListener(v -> openTabsDialog());
 
         updBadge = new TextView(this);
         updBadge.setText("UPD");
         updBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        updBadge.setTextColor(Color.WHITE);
-        updBadge.setBackground(app.theme.pillDrawable(app.theme.success()));
-        updBadge.setPadding(app.theme.dp(6), app.theme.dp(3), app.theme.dp(6), app.theme.dp(3));
+        updBadge.setTypeface(null, Typeface.BOLD);
+        updBadge.setTextColor(Color.parseColor("#090E19"));
+        updBadge.setBackground(UiComponents.pressable(app.theme, app.theme.success(), Color.TRANSPARENT, 99));
+        updBadge.setPadding(app.theme.dp(7), app.theme.dp(4), app.theme.dp(7), app.theme.dp(4));
         updBadge.setVisibility(View.GONE);
         updBadge.setOnClickListener(v -> checkForUpdates(false));
 
-        Button menuBtn = iconBtn("⋮");
-        menuBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
-        menuBtn.setOnClickListener(this::showMenu);
+        Button menuBtn = customToolbarBtn("⋮");
+        menuBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        menuBtn.setOnClickListener(v -> showCustomMenu());
 
         toolbar.addView(homeBtn);
         toolbar.addView(secBadge);
         toolbar.addView(urlInput, urlLp);
         toolbar.addView(recBadge);
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tbLp.setMargins(app.theme.dp(4), 0, app.theme.dp(2), 0);
+        tbLp.setMargins(app.theme.dp(4), 0, app.theme.dp(4), 0);
         toolbar.addView(tabBadge, tbLp);
         toolbar.addView(updBadge);
         toolbar.addView(menuBtn);
+
+        // Custom Live Tab Strip
+        tabStripScroll = new HorizontalScrollView(this);
+        tabStripScroll.setHorizontalScrollBarEnabled(false);
+        tabStripScroll.setBackgroundColor(app.theme.bgSecondary());
+        tabStripRow = new LinearLayout(this);
+        tabStripRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabStripRow.setGravity(Gravity.CENTER_VERTICAL);
+        tabStripRow.setPadding(app.theme.dp(6), app.theme.dp(4), app.theme.dp(6), app.theme.dp(4));
+        tabStripScroll.addView(tabStripRow);
 
         statsBar = new LinearLayout(this);
         statsBar.setBackgroundColor(app.theme.bgSecondary());
@@ -245,9 +254,11 @@ public class MainActivity extends Activity {
             rootLayout.addView(contentFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             rootLayout.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.dpRaw(3)));
             rootLayout.addView(statsBar, matchWrap());
+            rootLayout.addView(tabStripScroll, matchWrap());
             rootLayout.addView(toolbar, matchWrap());
         } else {
             rootLayout.addView(toolbar, matchWrap());
+            rootLayout.addView(tabStripScroll, matchWrap());
             rootLayout.addView(statsBar, matchWrap());
             rootLayout.addView(progressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, app.theme.dpRaw(3)));
             rootLayout.addView(pullBanner, matchWrap());
@@ -255,6 +266,7 @@ public class MainActivity extends Activity {
         }
 
         setContentView(rootLayout);
+        renderTabStrip();
         updateBadges();
     }
 
@@ -262,15 +274,73 @@ public class MainActivity extends Activity {
         return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
-    private Button iconBtn(String txt) {
+    private Button customToolbarBtn(String txt) {
         Button b = new Button(this);
         b.setText(txt);
+        b.setAllCaps(false);
+        b.setStateListAnimator(null);
         b.setTextColor(app.theme.textPrimary());
-        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setBackground(UiComponents.pressable(app.theme, app.theme.bgSecondary(), app.theme.border(), 8));
         b.setMinimumWidth(app.theme.dp(32));
         b.setMinWidth(app.theme.dp(32));
-        b.setPadding(app.theme.dp(4), app.theme.dp(2), app.theme.dp(4), app.theme.dp(2));
+        b.setMinimumHeight(app.theme.dp(32));
+        b.setMinHeight(app.theme.dp(32));
+        b.setPadding(app.theme.dp(6), app.theme.dp(2), app.theme.dp(6), app.theme.dp(2));
         return b;
+    }
+
+    private void renderTabStrip() {
+        if (tabStripRow == null) return;
+        tabStripRow.removeAllViews();
+
+        for (int i = 0; i < tabs.size(); i++) {
+            final int idx = i;
+            BrowserTab t = tabs.get(i);
+            boolean active = (!showingDashboard && i == activeTabIdx);
+            int color = t.getAccentColor();
+
+            LinearLayout chip = new LinearLayout(this);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setBackground(UiComponents.pressable(app.theme,
+                    active ? app.theme.cardBg() : app.theme.inputBg(),
+                    active ? color : app.theme.border(),
+                    99));
+            chip.setPadding(app.theme.dp(9), app.theme.dp(4), app.theme.dp(9), app.theme.dp(4));
+
+            View dot = new View(this);
+            dot.setBackground(app.theme.pillDrawable(color));
+            LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(app.theme.dp(7), app.theme.dp(7));
+            dotLp.setMargins(0, 0, app.theme.dp(5), 0);
+            chip.addView(dot, dotLp);
+
+            String label = t.getDisplayName();
+            if (label.length() > 14) label = label.substring(0, 13) + "…";
+            TextView tv = new TextView(this);
+            tv.setText((t.pinned ? "📌 " : "") + label);
+            tv.setTextColor(active ? app.theme.textPrimary() : app.theme.textSecondary());
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+            chip.addView(tv);
+
+            chip.setOnClickListener(v -> {
+                activeTabIdx = idx;
+                showActiveTab();
+            });
+            chip.setOnLongClickListener(v -> {
+                TabsDialog.showCustomizeTab(this, app, t, this::renderTabStrip);
+                return true;
+            });
+
+            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cLp.setMargins(0, 0, app.theme.dp(6), 0);
+            tabStripRow.addView(chip, cLp);
+        }
+
+        // Custom "+ Tab" button in strip
+        Button addBtn = UiComponents.accentChip(this, app.theme, "+ Tab", false);
+        addBtn.setOnClickListener(v -> createTab(app.settings.getHomeUrl(), false, true));
+        tabStripRow.addView(addBtn);
     }
 
     private void showDashboard() {
@@ -292,20 +362,19 @@ public class MainActivity extends Activity {
         });
         contentFrame.removeAllViews();
         contentFrame.addView(dashboardView);
+        renderTabStrip();
         updateBadges();
     }
 
     private void showActiveTab() {
         BrowserTab t = currentTab();
-        if (t == null) {
-            showDashboard();
-            return;
-        }
+        if (t == null) { showDashboard(); return; }
         showingDashboard = false;
         contentFrame.removeAllViews();
         contentFrame.addView(t.webView);
         urlInput.setText(t.url);
         updateSecurityBadge(t.url);
+        renderTabStrip();
         updateBadges();
     }
 
@@ -394,7 +463,10 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public void onReceivedTitle(WebView view, String title) {
-                if (title != null && !title.isEmpty()) tab.title = title;
+                if (title != null && !title.isEmpty()) {
+                    tab.title = title;
+                    renderTabStrip();
+                }
             }
         });
 
@@ -410,6 +482,10 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 tab.url = url;
                 tab.isLoading = true;
+                if (tab.autoRecord && !app.recorder.isRecording()) {
+                    app.recorder.start();
+                    updateBadges();
+                }
                 app.recorder.setCurrentWebsite(url);
                 if (currentTab() == tab && !showingDashboard) {
                     urlInput.setText(url);
@@ -423,6 +499,7 @@ public class MainActivity extends Activity {
                 tab.title = view.getTitle() != null ? view.getTitle() : url;
                 pullBanner.setVisibility(View.GONE);
                 view.evaluateJavascript(HAR_HOOK_JS, null);
+                renderTabStrip();
                 if (!tab.isPrivate) {
                     CookieManager.getInstance().flush();
                     if (url != null && url.startsWith("http")) {
@@ -441,10 +518,10 @@ public class MainActivity extends Activity {
         if (switchNow) {
             activeTabIdx = tabs.size() - 1;
             showActiveTab();
+        } else {
+            renderTabStrip();
         }
-        if (initialUrl != null && !initialUrl.isEmpty()) {
-            wv.loadUrl(initialUrl);
-        }
+        if (initialUrl != null && !initialUrl.isEmpty()) wv.loadUrl(initialUrl);
         updateBadges();
     }
 
@@ -473,12 +550,8 @@ public class MainActivity extends Activity {
             catch (Exception e) { target = "https://www.google.com"; }
         }
 
-        if (tabs.isEmpty()) {
-            createTab(target, false, true);
-        } else {
-            showActiveTab();
-            currentTab().webView.loadUrl(target);
-        }
+        if (tabs.isEmpty()) createTab(target, false, true);
+        else { showActiveTab(); currentTab().webView.loadUrl(target); }
     }
 
     private void hideKeyboard() {
@@ -507,15 +580,15 @@ public class MainActivity extends Activity {
         if (app.recorder.isRecording()) {
             recBadge.setText("REC " + count);
             recBadge.setTextColor(Color.WHITE);
-            recBadge.setBackground(app.theme.pillDrawable(app.theme.error()));
+            recBadge.setBackground(UiComponents.pressable(app.theme, app.theme.error(), Color.TRANSPARENT, 99));
         } else if (app.recorder.isPaused()) {
             recBadge.setText("PAUSE " + count);
             recBadge.setTextColor(Color.BLACK);
-            recBadge.setBackground(app.theme.pillDrawable(app.theme.warning()));
+            recBadge.setBackground(UiComponents.pressable(app.theme, app.theme.warning(), Color.TRANSPARENT, 99));
         } else {
             recBadge.setText("HAR " + count);
             recBadge.setTextColor(app.theme.textSecondary());
-            recBadge.setBackground(app.theme.pillDrawable(app.theme.bgSecondary()));
+            recBadge.setBackground(UiComponents.pressable(app.theme, app.theme.bgSecondary(), app.theme.border(), 99));
         }
         tabBadge.setText(String.valueOf(tabs.size()));
         statsText.setText("Reqs: " + count + "  •  Data: " + StorageManager.formatBytes(app.recorder.getTotalBytesCaptured())
@@ -524,37 +597,34 @@ public class MainActivity extends Activity {
 
     private void toggleRecordingWithPrompt() {
         if (app.recorder.isRecording()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Stop HAR Recording?")
-                    .setMessage("Captured " + app.recorder.getEntryCount() + " requests (" + StorageManager.formatBytes(app.recorder.getTotalBytesCaptured()) + ").")
-                    .setPositiveButton("Stop & Save", (d, w) -> {
-                        app.recorder.stop();
-                        updateBadges();
-                        RecordingsScreen.promptSave(this, app, new RecordingsScreen.Callbacks() {
-                            @Override public void onStateChanged() { updateBadges(); }
-                            @Override public void shareFile(File f, String mime) { MainActivity.this.shareFile(f, mime); }
-                        });
-                    })
-                    .setNeutralButton("Pause", (d, w) -> { app.recorder.pause(); updateBadges(); })
-                    .setNegativeButton("Continue", null)
-                    .show();
+            UiComponents.CustomDialog dlg = new UiComponents.CustomDialog(this, app.theme, "Stop HAR Recording?",
+                    app.recorder.getEntryCount() + " requests • " + StorageManager.formatBytes(app.recorder.getTotalBytesCaptured()));
+            dlg.setMessage(this, "Choose whether to pause, continue, or stop and save your HAR recording.");
+            dlg.addSecondaryButton(this, "Pause", v -> { dlg.dismiss(); app.recorder.pause(); updateBadges(); });
+            dlg.addSecondaryButton(this, "Continue", v -> dlg.dismiss());
+            dlg.addPrimaryButton(this, "Stop & Save", v -> {
+                dlg.dismiss();
+                app.recorder.stop();
+                updateBadges();
+                RecordingsScreen.promptSave(this, app, new RecordingsScreen.Callbacks() {
+                    @Override public void onStateChanged() { updateBadges(); }
+                    @Override public void shareFile(File f, String mime) { MainActivity.this.shareFile(f, mime); }
+                });
+            });
+            dlg.show();
         } else if (app.recorder.isPaused()) {
             app.recorder.resume();
             updateBadges();
             Toast.makeText(this, "Recording resumed", Toast.LENGTH_SHORT).show();
         } else {
             if (app.settings.isWarnBeforeSensitive()) {
-                new AlertDialog.Builder(this)
-                        .setTitle("Start HAR Recording?")
-                        .setMessage("Sensitive headers/tokens/cookies are "
-                                + (app.settings.isRedactSensitive() ? "REDACTED automatically." : "NOT redacted (check Settings)."))
-                        .setPositiveButton("Start", (d, w) -> {
+                UiComponents.showConfirm(this, app.theme, "Start HAR Recording?",
+                        "Sensitive headers/tokens/cookies are " + (app.settings.isRedactSensitive() ? "REDACTED automatically." : "NOT redacted (check Settings)."),
+                        "Start", false, () -> {
                             app.recorder.start();
                             updateBadges();
                             Toast.makeText(this, "Recording started", Toast.LENGTH_SHORT).show();
-                        })
-                        .setNegativeButton("Cancel", null)
-                        .show();
+                        });
             } else {
                 app.recorder.start();
                 updateBadges();
@@ -570,12 +640,14 @@ public class MainActivity extends Activity {
     }
 
     private void openTabsDialog() {
-        TabsDialog.show(this, tabs, activeTabIdx, new TabsDialog.Actions() {
+        TabsDialog.show(this, app, tabs, activeTabIdx, new TabsDialog.Actions() {
             @Override public void onSelectTab(int idx) { activeTabIdx = idx; showActiveTab(); }
             @Override public void onNewTab(boolean isPrivate) { createTab(app.settings.getHomeUrl(), isPrivate, true); }
-            @Override public void onDuplicateCurrent() {
-                BrowserTab t = currentTab();
-                if (t != null) createTab(t.url, t.isPrivate, true);
+            @Override public void onDuplicateTab(int idx) {
+                if (idx >= 0 && idx < tabs.size()) {
+                    BrowserTab t = tabs.get(idx);
+                    createTab(t.url, t.isPrivate, true);
+                }
             }
             @Override public void onCloseTab(int idx) {
                 if (idx >= 0 && idx < tabs.size()) {
@@ -585,6 +657,9 @@ public class MainActivity extends Activity {
                     if (tabs.isEmpty()) showDashboard();
                     else showActiveTab();
                 }
+            }
+            @Override public void onTabCustomized(BrowserTab tab) {
+                renderTabStrip();
             }
         });
     }
@@ -602,10 +677,9 @@ public class MainActivity extends Activity {
     }
 
     private void confirmClearAllData() {
-        new AlertDialog.Builder(this)
-                .setTitle("Clear ALL Browser Data?")
-                .setMessage("This will delete browsing history, cookies, analytics, and current HAR buffer.")
-                .setPositiveButton("Clear All", (d, w) -> {
+        UiComponents.showConfirm(this, app.theme, "Clear ALL Browser Data?",
+                "This deletes browsing history, cookies, analytics, and current HAR buffer.",
+                "Clear All", true, () -> {
                     CookieManager.getInstance().removeAllCookies(null);
                     CookieManager.getInstance().flush();
                     app.dataStore.clearHistory();
@@ -614,43 +688,46 @@ public class MainActivity extends Activity {
                     updateBadges();
                     if (showingDashboard) showDashboard();
                     Toast.makeText(this, "Browser data cleared.", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                });
     }
 
-    private void showMenu(View anchor) {
-        PopupMenu m = new PopupMenu(this, anchor);
-        m.getMenu().add(0, 1, 0, "Dashboard Home");
-        m.getMenu().add(0, 2, 1, "Network Inspector (" + app.recorder.getEntryCount() + ")");
-        m.getMenu().add(0, 3, 2, "HAR Recordings");
-        m.getMenu().add(0, 4, 3, "HAR File Analyzer");
-        m.getMenu().add(0, 5, 4, "Resource Manager (ZIP)");
-        m.getMenu().add(0, 6, 5, "Downloads");
-        m.getMenu().add(0, 7, 6, "Bookmarks");
-        m.getMenu().add(0, 8, 7, "History");
-        m.getMenu().add(0, 9, 8, "Analytics");
-        m.getMenu().add(0, 10, 9, "Reload / Copy URL");
-        m.getMenu().add(0, 11, 10, fullscreen ? "Exit Fullscreen" : "Fullscreen");
-        m.getMenu().add(0, 12, 11, "Settings Center");
-        m.getMenu().add(0, 13, 12, "Check for Updates (v" + app.updates.getCurrentVersion() + ")");
-
-        m.setOnMenuItemClickListener((MenuItem item) -> {
-            switch (item.getItemId()) {
-                case 1: showDashboard(); return true;
-                case 2: InspectorScreen.show(this, app); return true;
-                case 3: openRecordings(); return true;
-                case 4: AnalyzerScreen.showFilePicker(this, app, this::shareFile); return true;
-                case 5: ResourcesScreen.show(this, app, currentWebView(), this::shareFile); return true;
-                case 6: DownloadsScreen.show(this, app, currentUa(), this::shareFile); return true;
-                case 7: BookmarksHistoryScreen.showBookmarks(this, app, this::navigateOrSearch); return true;
-                case 8: BookmarksHistoryScreen.showHistory(this, app, this::navigateOrSearch); return true;
-                case 9: AnalyticsScreen.show(this, app); return true;
+    private void showCustomMenu() {
+        String[] items = {
+                "Dashboard Home",
+                "Customize Current Tab",
+                "Network Inspector (" + app.recorder.getEntryCount() + ")",
+                "HAR Recordings",
+                "HAR File Analyzer",
+                "Resource Manager (ZIP)",
+                "Downloads",
+                "Bookmarks",
+                "History",
+                "Analytics",
+                "Page Actions (Reload / Copy / Share)",
+                fullscreen ? "Exit Fullscreen" : "Fullscreen",
+                "Settings Center",
+                "Check for Updates (v" + app.updates.getCurrentVersion() + ")"
+        };
+        UiComponents.showMenuSheet(this, app.theme, "TraceWeb Pro Menu", "All actions & tools", items, idx -> {
+            switch (idx) {
+                case 0: showDashboard(); break;
+                case 1:
+                    BrowserTab cur = currentTab();
+                    if (cur != null) TabsDialog.showCustomizeTab(this, app, cur, this::renderTabStrip);
+                    break;
+                case 2: InspectorScreen.show(this, app); break;
+                case 3: openRecordings(); break;
+                case 4: AnalyzerScreen.showFilePicker(this, app, this::shareFile); break;
+                case 5: ResourcesScreen.show(this, app, currentWebView(), this::shareFile); break;
+                case 6: DownloadsScreen.show(this, app, currentUa(), this::shareFile); break;
+                case 7: BookmarksHistoryScreen.showBookmarks(this, app, this::navigateOrSearch); break;
+                case 8: BookmarksHistoryScreen.showHistory(this, app, this::navigateOrSearch); break;
+                case 9: AnalyticsScreen.show(this, app); break;
                 case 10:
                     BrowserTab t = currentTab();
                     if (t != null) {
-                        new AlertDialog.Builder(this)
-                                .setItems(new String[]{"Reload Page", "Stop Loading", "Copy URL", "Share URL", "Bookmark This Page"}, (d, w) -> {
+                        UiComponents.showMenuSheet(this, app.theme, "Page Actions", t.getDisplayName(),
+                                new String[]{"Reload Page", "Stop Loading", "Copy URL", "Share URL", "Bookmark This Page"}, w -> {
                                     if (w == 0) t.webView.reload();
                                     else if (w == 1) t.webView.stopLoading();
                                     else if (w == 2) {
@@ -663,28 +740,28 @@ public class MainActivity extends Activity {
                                         s.putExtra(Intent.EXTRA_TEXT, t.url);
                                         startActivity(Intent.createChooser(s, "Share URL"));
                                     } else if (w == 4) {
-                                        boolean added = app.dataStore.toggleBookmark(t.url, t.title, "General");
+                                        boolean added = app.dataStore.toggleBookmark(t.url, t.title, t.groupTag);
                                         Toast.makeText(this, added ? "Bookmarked!" : "Removed bookmark", Toast.LENGTH_SHORT).show();
                                     }
-                                }).show();
+                                });
                     }
-                    return true;
+                    break;
                 case 11:
                     fullscreen = !fullscreen;
                     if (fullscreen) {
                         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
                         statsBar.setVisibility(View.GONE);
+                        tabStripScroll.setVisibility(View.GONE);
                     } else {
                         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
                         statsBar.setVisibility(View.VISIBLE);
+                        tabStripScroll.setVisibility(View.VISIBLE);
                     }
-                    return true;
-                case 12: openSettings(); return true;
-                case 13: checkForUpdates(false); return true;
-                default: return false;
+                    break;
+                case 12: openSettings(); break;
+                case 13: checkForUpdates(false); break;
             }
         });
-        m.show();
     }
 
     private void checkForUpdates(boolean silent) {
@@ -696,12 +773,11 @@ public class MainActivity extends Activity {
                     if (info != null && info.isNewer) {
                         updBadge.setVisibility(View.VISIBLE);
                         if (!silent) {
-                            new AlertDialog.Builder(this)
-                                    .setTitle("Update Available: " + info.tagName)
-                                    .setMessage("Current: v" + info.currentVersion + "\nLatest: " + info.tagName + "\n\n" + info.notes)
-                                    .setPositiveButton("Update Now", (d, w) -> downloadAndInstall(info))
-                                    .setNegativeButton("Later", null)
-                                    .show();
+                            UiComponents.CustomDialog dlg = new UiComponents.CustomDialog(this, app.theme, "Update Available", info.tagName);
+                            dlg.setMessage(this, "Current: v" + info.currentVersion + "\nLatest: " + info.tagName + "\n\n" + info.notes);
+                            dlg.addSecondaryButton(this, "Later", v -> dlg.dismiss());
+                            dlg.addPrimaryButton(this, "Update Now", v -> { dlg.dismiss(); downloadAndInstall(info); });
+                            dlg.show();
                         }
                     } else {
                         updBadge.setVisibility(View.GONE);
@@ -720,21 +796,14 @@ public class MainActivity extends Activity {
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(app.theme.dp(18), app.theme.dp(12), app.theme.dp(18), app.theme.dp(12));
-        TextView tv = new TextView(this);
-        tv.setText("Downloading... 0%");
+        UiComponents.CustomDialog dlg = new UiComponents.CustomDialog(this, app.theme, "Downloading " + info.tagName, "Please wait");
+        dlg.setCancelableFlag(false);
+        TextView tv = UiComponents.subtext(this, app.theme, "Downloading... 0%");
         ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         pb.setMax(100);
-        box.addView(tv);
-        box.addView(pb);
-
-        AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("Downloading " + info.tagName)
-                .setView(box)
-                .setCancelable(false)
-                .show();
+        dlg.body.addView(tv);
+        dlg.body.addView(pb);
+        dlg.show();
 
         app.runBg(() -> app.updates.downloadApk(info, new UpdateManager.DownloadCallback() {
             @Override public void onProgress(int pct, long done, long total) {
@@ -750,18 +819,18 @@ public class MainActivity extends Activity {
                         Toast.makeText(MainActivity.this, "Incompatible APK package; aborted.", Toast.LENGTH_LONG).show();
                         return;
                     }
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Ready to Install")
-                            .setMessage("File: " + apkFile.getName() + "\nSHA-256: " + sha256.substring(0, Math.min(16, sha256.length())) + "...")
-                            .setPositiveButton("Install", (d, w) -> {
-                                Uri uri = Uri.parse("content://com.fs.harbrowser.fileprovider/updates/" + apkFile.getName());
-                                Intent install = new Intent(Intent.ACTION_VIEW);
-                                install.setDataAndType(uri, "application/vnd.android.package-archive");
-                                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(install);
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
+                    UiComponents.CustomDialog rDlg = new UiComponents.CustomDialog(MainActivity.this, app.theme, "Ready to Install", apkFile.getName());
+                    rDlg.setMessage(MainActivity.this, "SHA-256: " + sha256.substring(0, Math.min(16, sha256.length())) + "...");
+                    rDlg.addSecondaryButton(MainActivity.this, "Cancel", v -> rDlg.dismiss());
+                    rDlg.addPrimaryButton(MainActivity.this, "Install", v -> {
+                        rDlg.dismiss();
+                        Uri uri = Uri.parse("content://com.fs.harbrowser.fileprovider/updates/" + apkFile.getName());
+                        Intent install = new Intent(Intent.ACTION_VIEW);
+                        install.setDataAndType(uri, "application/vnd.android.package-archive");
+                        install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(install);
+                    });
+                    rDlg.show();
                 });
             }
             @Override public void onError(String message) {
@@ -786,26 +855,14 @@ public class MainActivity extends Activity {
         startActivity(Intent.createChooser(i, "Share " + file.getName()));
     }
 
-    @Override
-    protected void onPause() {
-        super.onPause();
-        CookieManager.getInstance().flush();
-    }
-
-    @Override
-    protected void onStop() {
-        super.onStop();
-        CookieManager.getInstance().flush();
-    }
+    @Override protected void onPause() { super.onPause(); CookieManager.getInstance().flush(); }
+    @Override protected void onStop() { super.onStop(); CookieManager.getInstance().flush(); }
 
     @Override
     public void onBackPressed() {
         if (!showingDashboard) {
             BrowserTab t = currentTab();
-            if (t != null && t.webView.canGoBack()) {
-                t.webView.goBack();
-                return;
-            }
+            if (t != null && t.webView.canGoBack()) { t.webView.goBack(); return; }
             showDashboard();
             return;
         }

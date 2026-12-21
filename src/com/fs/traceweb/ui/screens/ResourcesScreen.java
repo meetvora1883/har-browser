@@ -1,17 +1,14 @@
 package com.fs.traceweb.ui.screens;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.net.Uri;
 import android.util.TypedValue;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -82,65 +79,54 @@ public class ResourcesScreen {
         } catch (Exception ignored) {}
         String defName = "resources_" + host + "_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".zip";
 
-        LinearLayout box = new LinearLayout(activity);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(app.theme.dp(14), app.theme.dp(10), app.theme.dp(14), app.theme.dp(6));
+        UiComponents.CustomDialog dlg = new UiComponents.CustomDialog(
+                activity, app.theme, "Resource Manager", urls.size() + " loaded resources found");
+        dlg.setMaxHeight(activity, 0.84f);
+        dlg.setMessage(activity, "Auth-restricted/dynamic files may fail and are logged in _resource_manifest.txt.");
 
-        box.addView(UiComponents.subtext(activity, app.theme,
-                "Found " + urls.size() + " loaded resources + current HTML. Auth/dynamic files may fail and are logged in _resource_manifest.txt."));
-        EditText et = new EditText(activity);
-        et.setText(defName);
-        et.setSingleLine(true);
-        box.addView(et);
+        EditText et = UiComponents.styledInput(activity, app.theme, "archive.zip", defName);
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etLp.setMargins(0, 0, 0, app.theme.dp(10));
+        dlg.body.addView(et, etLp);
 
-        List<CheckBox> cbs = new ArrayList<>();
+        List<UiComponents.CustomToggleRow> toggles = new ArrayList<>();
+        List<String> catKeys = new ArrayList<>();
         for (String cat : ResourceManager.ALL_CATS) {
-            CheckBox cb = new CheckBox(activity);
-            cb.setText(cat + " (" + counts.get(cat) + ")");
-            cb.setChecked(true);
-            cb.setTag(cat);
-            cbs.add(cb);
-            box.addView(cb);
+            UiComponents.CustomToggleRow tr = new UiComponents.CustomToggleRow(activity, app.theme, cat + " (" + counts.get(cat) + ")", true);
+            toggles.add(tr);
+            catKeys.add(cat);
+            dlg.body.addView(tr.view);
         }
 
-        Button savedBtn = UiComponents.secondaryButton(activity, app.theme, "View Saved ZIPs (" + app.resources.listSavedZips().size() + ")");
-        savedBtn.setOnClickListener(v -> showSavedArchives(activity, app, sharer));
-        box.addView(savedBtn);
-
-        ScrollView sv = new ScrollView(activity);
-        sv.addView(box);
-
-        new AlertDialog.Builder(activity)
-                .setTitle("Resource Manager")
-                .setView(sv)
-                .setPositiveButton("Download & Zip", (d, w) -> {
-                    Set<String> selected = new HashSet<>();
-                    for (CheckBox cb : cbs) if (cb.isChecked()) selected.add(String.valueOf(cb.getTag()));
-                    runZip(activity, app, et.getText().toString(), pageUrl, pageHtml, selected.contains(ResourceManager.CAT_HTML), urls, selected, ua, sharer);
-                })
-                .setNegativeButton("Close", null)
-                .show();
+        dlg.addSecondaryButton(activity, "Saved ZIPs (" + app.resources.listSavedZips().size() + ")", v -> {
+            dlg.dismiss();
+            showSavedArchives(activity, app, sharer);
+        });
+        dlg.addPrimaryButton(activity, "Download & Zip", v -> {
+            Set<String> selected = new HashSet<>();
+            for (int i = 0; i < toggles.size(); i++) {
+                if (toggles.get(i).isChecked()) selected.add(catKeys.get(i));
+            }
+            dlg.dismiss();
+            runZip(activity, app, et.getText().toString(), pageUrl, pageHtml, selected.contains(ResourceManager.CAT_HTML), urls, selected, ua, sharer);
+        });
+        dlg.show();
     }
 
     private static void runZip(Activity activity, AppContainer app, String name, String pageUrl, String pageHtml, boolean includeHtml, List<String> urls, Set<String> cats, String ua, FileSharer sharer) {
-        LinearLayout box = new LinearLayout(activity);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(app.theme.dp(18), app.theme.dp(12), app.theme.dp(18), app.theme.dp(12));
+        UiComponents.CustomDialog dlg = new UiComponents.CustomDialog(
+                activity, app.theme, "Saving Resources ZIP", "Streaming into domain folders");
+        dlg.setCancelableFlag(false);
         TextView tv = UiComponents.subtext(activity, app.theme, "Downloading... 0%");
         ProgressBar pb = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         pb.setMax(100);
         TextView curTv = UiComponents.subtext(activity, app.theme, "");
         curTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        box.addView(tv);
-        box.addView(pb);
-        box.addView(curTv);
-
-        AlertDialog dlg = new AlertDialog.Builder(activity)
-                .setTitle("Saving Resources ZIP")
-                .setView(box)
-                .setNegativeButton("Cancel", (d, w) -> app.resources.cancelCurrent())
-                .setCancelable(false)
-                .show();
+        dlg.body.addView(tv);
+        dlg.body.addView(pb);
+        dlg.body.addView(curTv);
+        dlg.addDangerButton(activity, "Cancel", v -> app.resources.cancelCurrent());
+        dlg.show();
 
         app.runBg(() -> {
             try {
@@ -152,12 +138,12 @@ public class ResourcesScreen {
                         }));
                 app.runOnUi(() -> {
                     dlg.dismiss();
-                    new AlertDialog.Builder(activity)
-                            .setTitle(res.cancelled ? "Export Cancelled" : "Resources Saved")
-                            .setMessage("Archive: " + res.zipFile.getName() + "\nSaved: " + res.savedCount + "\nFailed: " + res.failedCount + "\nSize: " + StorageManager.formatBytes(res.zipFile.length()))
-                            .setPositiveButton("Share ZIP", (d, w) -> sharer.shareFile(res.zipFile, "application/zip"))
-                            .setNegativeButton("Done", null)
-                            .show();
+                    UiComponents.CustomDialog doneDlg = new UiComponents.CustomDialog(
+                            activity, app.theme, res.cancelled ? "Export Cancelled" : "Resources Saved", res.zipFile.getName());
+                    doneDlg.setMessage(activity, "Saved: " + res.savedCount + "  •  Failed: " + res.failedCount + "\nZIP Size: " + StorageManager.formatBytes(res.zipFile.length()));
+                    doneDlg.addSecondaryButton(activity, "Done", v -> doneDlg.dismiss());
+                    doneDlg.addPrimaryButton(activity, "Share ZIP", v -> { doneDlg.dismiss(); sharer.shareFile(res.zipFile, "application/zip"); });
+                    doneDlg.show();
                 });
             } catch (Exception e) {
                 app.runOnUi(() -> {
@@ -176,21 +162,15 @@ public class ResourcesScreen {
         }
         String[] labels = new String[zips.size()];
         for (int i = 0; i < zips.size(); i++) labels[i] = zips.get(i).getName() + " (" + StorageManager.formatBytes(zips.get(i).length()) + ")";
-        new AlertDialog.Builder(activity)
-                .setTitle("Saved Resource ZIPs")
-                .setItems(labels, (d, idx) -> {
-                    File z = zips.get(idx);
-                    new AlertDialog.Builder(activity)
-                            .setTitle(z.getName())
-                            .setItems(new String[]{"Share / Export ZIP", "Delete"}, (d2, w) -> {
-                                if (w == 0) sharer.shareFile(z, "application/zip");
-                                else {
-                                    z.delete();
-                                    Toast.makeText(activity, "Deleted " + z.getName(), Toast.LENGTH_SHORT).show();
-                                }
-                            }).show();
-                })
-                .setNegativeButton("Close", null)
-                .show();
+        UiComponents.showMenuSheet(activity, app.theme, "Saved Resource ZIPs", null, labels, idx -> {
+            File z = zips.get(idx);
+            UiComponents.showMenuSheet(activity, app.theme, z.getName(), StorageManager.formatBytes(z.length()), new String[]{"Share / Export ZIP", "Delete"}, w -> {
+                if (w == 0) sharer.shareFile(z, "application/zip");
+                else UiComponents.showConfirm(activity, app.theme, "Delete ZIP?", "Delete " + z.getName() + "?", "Delete", true, () -> {
+                    z.delete();
+                    Toast.makeText(activity, "Deleted " + z.getName(), Toast.LENGTH_SHORT).show();
+                });
+            });
+        });
     }
 }
