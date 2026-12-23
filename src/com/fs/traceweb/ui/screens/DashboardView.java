@@ -41,6 +41,7 @@ public class DashboardView {
         void onOpenBookmarks();
         void onOpenHistory();
         void onOpenAnalytics();
+        void onOpenAccounts();
         void onOpenSettings();
         void onToggleRecording();
         void onClearData();
@@ -145,7 +146,8 @@ public class DashboardView {
         qaCard.addView(makeShortcutRow(activity, app, "Downloads", v -> actions.onOpenDownloads(), "HAR Recordings", v -> actions.onOpenRecordings()));
         qaCard.addView(makeShortcutRow(activity, app, "Network Inspector", v -> actions.onOpenInspector(), "HAR Analyzer", v -> actions.onOpenAnalyzer()));
         qaCard.addView(makeShortcutRow(activity, app, "Resource Manager", v -> actions.onOpenResources(), "Analytics", v -> actions.onOpenAnalytics()));
-        qaCard.addView(makeShortcutRow(activity, app, "Settings", v -> actions.onOpenSettings(), "Private Tab", v -> actions.onNewTab(true)));
+        qaCard.addView(makeShortcutRow(activity, app, "Google Accounts", v -> actions.onOpenAccounts(), "Settings", v -> actions.onOpenSettings()));
+        qaCard.addView(makeShortcutRow(activity, app, "Private Tab", v -> actions.onNewTab(true), "New Tab", v -> actions.onNewTab(false)));
         root.addView(qaCard);
 
         // C. Browser Statistics (Real stored data)

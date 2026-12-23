@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import com.fs.traceweb.data.AccountManager;
 import com.fs.traceweb.data.AnalyticsStore;
 import com.fs.traceweb.data.BrowserDataStore;
 import com.fs.traceweb.downloads.DownloadManagerPro;
@@ -25,6 +26,7 @@ public class AppContainer {
     public final ThemeManager theme;
     public final StorageManager storage;
     public final BrowserDataStore dataStore;
+    public final AccountManager accounts;
     public final AnalyticsStore analytics;
     public final HarRecorder recorder;
     public final ResourceManager resources;
@@ -39,6 +41,7 @@ public class AppContainer {
         this.theme = new ThemeManager(this.context, this.settings);
         this.storage = new StorageManager(this.context);
         this.dataStore = new BrowserDataStore(this.storage);
+        this.accounts = new AccountManager(this.storage);
         this.analytics = new AnalyticsStore(this.storage);
         this.recorder = new HarRecorder(this.storage, this.settings);
         this.resources = new ResourceManager(this.storage);

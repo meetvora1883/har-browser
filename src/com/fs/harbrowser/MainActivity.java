@@ -39,10 +39,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.fs.traceweb.app.AppContainer;
+import com.fs.traceweb.data.AccountManager;
 import com.fs.traceweb.security.SecurityUtils;
 import com.fs.traceweb.storage.StorageManager;
 import com.fs.traceweb.tabs.BrowserTab;
 import com.fs.traceweb.ui.components.UiComponents;
+import com.fs.traceweb.ui.screens.AccountsScreen;
 import com.fs.traceweb.ui.screens.AnalyticsScreen;
 import com.fs.traceweb.ui.screens.AnalyzerScreen;
 import com.fs.traceweb.ui.screens.BookmarksHistoryScreen;
@@ -71,6 +73,7 @@ public class MainActivity extends Activity {
     private TextView secBadge;
     private TextView recBadge;
     private TextView tabBadge;
+    private TextView profileBadge;
     private TextView updBadge;
     private EditText urlInput;
     private ProgressBar progressBar;
@@ -192,6 +195,13 @@ public class MainActivity extends Activity {
         tabBadge.setPadding(app.theme.dp(8), app.theme.dp(4), app.theme.dp(8), app.theme.dp(4));
         tabBadge.setOnClickListener(v -> openTabsDialog());
 
+        profileBadge = new TextView(this);
+        profileBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        profileBadge.setTypeface(null, Typeface.BOLD);
+        profileBadge.setTextColor(Color.WHITE);
+        profileBadge.setGravity(Gravity.CENTER);
+        profileBadge.setOnClickListener(v -> openAccounts());
+
         updBadge = new TextView(this);
         updBadge.setText("UPD");
         updBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
@@ -213,6 +223,9 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbLp.setMargins(app.theme.dp(4), 0, app.theme.dp(4), 0);
         toolbar.addView(tabBadge, tbLp);
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(app.theme.dp(28), app.theme.dp(28));
+        prLp.setMargins(0, 0, app.theme.dp(4), 0);
+        toolbar.addView(profileBadge, prLp);
         toolbar.addView(updBadge);
         toolbar.addView(menuBtn);
 
@@ -356,6 +369,7 @@ public class MainActivity extends Activity {
             @Override public void onOpenBookmarks() { BookmarksHistoryScreen.showBookmarks(MainActivity.this, app, MainActivity.this::navigateOrSearch); }
             @Override public void onOpenHistory() { BookmarksHistoryScreen.showHistory(MainActivity.this, app, MainActivity.this::navigateOrSearch); }
             @Override public void onOpenAnalytics() { AnalyticsScreen.show(MainActivity.this, app); }
+            @Override public void onOpenAccounts() { openAccounts(); }
             @Override public void onOpenSettings() { openSettings(); }
             @Override public void onToggleRecording() { toggleRecordingWithPrompt(); }
             @Override public void onClearData() { confirmClearAllData(); }
@@ -591,6 +605,16 @@ public class MainActivity extends Activity {
             recBadge.setBackground(UiComponents.pressable(app.theme, app.theme.bgSecondary(), app.theme.border(), 99));
         }
         tabBadge.setText(String.valueOf(tabs.size()));
+        if (profileBadge != null) {
+            AccountManager.GoogleAccount active = app.accounts.getActiveAccount();
+            if (active != null) {
+                profileBadge.setText(active.getInitial());
+                profileBadge.setBackground(UiComponents.pressable(app.theme, active.getColor(), Color.TRANSPARENT, 99));
+            } else {
+                profileBadge.setText("G");
+                profileBadge.setBackground(UiComponents.pressable(app.theme, app.theme.bgSecondary(), app.theme.border(), 99));
+            }
+        }
         statsText.setText("Reqs: " + count + "  •  Data: " + StorageManager.formatBytes(app.recorder.getTotalBytesCaptured())
                 + "  •  OK: " + app.recorder.getSuccessCount() + "  •  Fail: " + app.recorder.getFailedCount());
     }
@@ -664,6 +688,13 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void openAccounts() {
+        AccountsScreen.show(this, app, new AccountsScreen.Callbacks() {
+            @Override public void onOpenUrl(String url) { navigateOrSearch(url); }
+            @Override public void onAccountChanged() { updateBadges(); }
+        });
+    }
+
     private void openSettings() {
         SettingsScreen.show(this, app, new SettingsScreen.Callbacks() {
             @Override public void onThemeOrLayoutChanged() {
@@ -694,6 +725,7 @@ public class MainActivity extends Activity {
     private void showCustomMenu() {
         String[] items = {
                 "Dashboard Home",
+                "Google Accounts (Saved IDs)",
                 "Customize Current Tab",
                 "Network Inspector (" + app.recorder.getEntryCount() + ")",
                 "HAR Recordings",
@@ -711,19 +743,20 @@ public class MainActivity extends Activity {
         UiComponents.showMenuSheet(this, app.theme, "TraceWeb Pro Menu", "All actions & tools", items, idx -> {
             switch (idx) {
                 case 0: showDashboard(); break;
-                case 1:
+                case 1: openAccounts(); break;
+                case 2:
                     BrowserTab cur = currentTab();
                     if (cur != null) TabsDialog.showCustomizeTab(this, app, cur, this::renderTabStrip);
                     break;
-                case 2: InspectorScreen.show(this, app); break;
-                case 3: openRecordings(); break;
-                case 4: AnalyzerScreen.showFilePicker(this, app, this::shareFile); break;
-                case 5: ResourcesScreen.show(this, app, currentWebView(), this::shareFile); break;
-                case 6: DownloadsScreen.show(this, app, currentUa(), this::shareFile); break;
-                case 7: BookmarksHistoryScreen.showBookmarks(this, app, this::navigateOrSearch); break;
-                case 8: BookmarksHistoryScreen.showHistory(this, app, this::navigateOrSearch); break;
-                case 9: AnalyticsScreen.show(this, app); break;
-                case 10:
+                case 3: InspectorScreen.show(this, app); break;
+                case 4: openRecordings(); break;
+                case 5: AnalyzerScreen.showFilePicker(this, app, this::shareFile); break;
+                case 6: ResourcesScreen.show(this, app, currentWebView(), this::shareFile); break;
+                case 7: DownloadsScreen.show(this, app, currentUa(), this::shareFile); break;
+                case 8: BookmarksHistoryScreen.showBookmarks(this, app, this::navigateOrSearch); break;
+                case 9: BookmarksHistoryScreen.showHistory(this, app, this::navigateOrSearch); break;
+                case 10: AnalyticsScreen.show(this, app); break;
+                case 11:
                     BrowserTab t = currentTab();
                     if (t != null) {
                         UiComponents.showMenuSheet(this, app.theme, "Page Actions", t.getDisplayName(),
@@ -746,7 +779,7 @@ public class MainActivity extends Activity {
                                 });
                     }
                     break;
-                case 11:
+                case 12:
                     fullscreen = !fullscreen;
                     if (fullscreen) {
                         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -758,8 +791,8 @@ public class MainActivity extends Activity {
                         tabStripScroll.setVisibility(View.VISIBLE);
                     }
                     break;
-                case 12: openSettings(); break;
-                case 13: checkForUpdates(false); break;
+                case 13: openSettings(); break;
+                case 14: checkForUpdates(false); break;
             }
         });
     }
